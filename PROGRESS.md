@@ -1,9 +1,9 @@
 # PROGRESS — vertext
 
 <!-- progress -->
-updated: 2026-10-26
+updated: 2026-11-09
 owner: maintainer
-stage: 0.3.0 released on crates.io, its GitHub release not up yet (#101); main is 0.4.0-dev
+stage: 0.4.0 tagged and merged, not yet on crates.io or a GitHub release (#128, #130); main is 0.5.0-dev
 <!-- /progress -->
 
 ## What this is
@@ -1380,6 +1380,23 @@ nothing in the core may foreclose it.
   strip's rule says `bottom: 0` now asks that it place the strip by the
   region. Firefox and Safari were not run.
 
+- **0.4.0 is tagged and merged** (#128). The review approved `353fd41` on
+  #129 with `version` its only red gate, reading `awaits its tag v0.4.0,
+  nothing else`. `v0.4.0`, a lightweight tag, was pushed on that commit and
+  its push run was green throughout; #129 was closed and reopened, its new
+  run was green, `version` included, and main was fast-forwarded to it: 25
+  statuses green on `353fd41`. The public mirror's main and `v0.4.0` are at
+  `353fd41`. Both archives were built from a clean checkout of the tag in
+  the CI image (rustc 1.99.1), and again from a second checkout path with
+  the same bytes: `vertext-quarto-0.4.0.zip` (sha256 `263517c3…`), whose
+  five files match `v0.4.0:extensions/vertext/` byte for byte, and
+  `vertext-wasm-0.4.0.zip` (`4bee9667…`), whose glue matches
+  `examples/wasm/vertext.mjs` and whose module carries no build-machine
+  path. `cargo publish --workspace --dry-run` from a clean checkout of the
+  tag packages and verifies all three crates, each naming `353fd41` in its
+  `.cargo_vcs_info.json`. The downstream documentation site's install
+  script now pins `353fd41` for the binary, the filter and the theme alike.
+
 ## Not sealed
 
 - **Two kinds of group still have no bound.** Only a mark that repeats the
@@ -1468,16 +1485,26 @@ nothing in the core may foreclose it.
   or Hong Kong page needs a Taiwan face and its language declared, so CLReq
   2.1.2 is Partial.
 
-- **The docs site still pins its two halves separately** (#9, step 2). It
-  vendors the filter and pins the binary on its own; its switch to the release
-  is #43, which belongs to that site's owner.
+- **The docs site takes vertext from a commit, not a release** (#9, step 2;
+  #43). Its binary, filter and theme now come from one commit, `353fd41`,
+  the commit of `v0.4.0`, and nothing is vendored, so its halves are a pair.
+  Installing from the release waits on 0.4.0 reaching crates.io and its
+  GitHub release; that switch belongs to that site's owner.
 
-- **The `v0.3.0` GitHub release is not up yet** (#101). Its notes and both
-  archives are in #101 for the public mirror's owner to publish, as for
-  `v0.2.0`; its precondition, the crates on crates.io, holds. Missing: the
-  release, and its two download URLs answering 200. Until then the README's
-  `quarto add` command answers 404, and a browser host has only a build from
-  source, since no release carries the wasm archive yet (#46).
+- **0.4.0 is not on crates.io yet** (#128). `cargo publish --workspace` is
+  the maintainer's to run, from a clean checkout of the tag; its dry run
+  passes. Missing: the publish, each `.crate` downloaded back naming
+  `353fd41`, and `cargo install vertext-cli --version 0.4.0 --locked` into
+  an empty root printing `vertext 0.4.0`. Until then the README's `cargo
+  install` command fails.
+
+- **Neither the `v0.3.0` nor the `v0.4.0` GitHub release is up yet** (#101,
+  #130). Both sets of notes and archives are in those issues for the public
+  mirror's owner to publish, as for `v0.2.0`. `v0.3.0`'s precondition, its
+  crates on crates.io, holds; `v0.4.0`'s does not yet. Missing: the
+  releases, and their four download URLs answering 200. Until then the
+  README's `quarto add` command answers 404, and a browser host has only a
+  build from source, since no release carries the wasm archive yet (#46).
 
 - **Justification is measured in Chrome only.** The gate sets a page as a
   browser without `text-justify` would by taking the property out of the
@@ -1620,8 +1647,11 @@ nothing in the core may foreclose it.
   CI also runs on **every branch** now, not only `main` and pull requests. Under
   C14 a work branch carries a milestone's commits for days before any MR exists,
   and until this it ran no gate until the MR opened.
-- **The downstream documentation site runs a mismatched pair today.** Its vendored `vertext.lua` is
-  blob `9938d18b` (`1ac79f0`, 2026-08-16) while `install-vertext.sh` pins
-  `VERTEXT_REF=ebd004c` (2026-08-07) — nine days apart across a commit that
-  changed block encoding, the vendoring ahead of the pin. Fix: pin `0e38451` and
-  re-vendor as one action. That change belongs to that site's owner.
+- **The wasm archive cannot be built where the toolchain has `rust-src`**
+  (#131). With the component installed, rustc writes the standard library's
+  generic code under the local `rust-src` path instead of `/rustc/<hash>/`,
+  and `tools/wasm-archive.py` remaps only `$CARGO_HOME` and the checkout, so
+  it refuses the module for carrying a home directory. The refusal is right;
+  the cost is that 0.4.0's archive was built in the CI image, which has no
+  `rust-src`, and the docstring's claim of one sha256 per toolchain on any
+  machine does not hold on such a machine.
