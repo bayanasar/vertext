@@ -779,7 +779,12 @@ pub fn strip_layout(input: &str, code: bool, progression: Progression)
     if !code && trimmed.chars().any(|c| c == MATH_SLOT || Mode::from_marker(c).is_some()) {
         return None;
     }
-    if !code && prefers_horizontal(trimmed) {
+    // Paragraph by paragraph, as `render_document` decides: one that goes
+    // horizontal is a block of its own on the page, not part of a strip.
+    if !code && trimmed.split('\n').any(|line| {
+        let paragraph = line.trim_end_matches('\r');
+        !paragraph.trim().is_empty() && prefers_horizontal(paragraph)
+    }) {
         return None;
     }
     // Keep the first trailing break when there is more than one: laid out, it
@@ -861,6 +866,13 @@ mod tests {
         // and a host drawing its own slots has nothing to fill it with.
         assert_eq!(strip_columns("設\u{E00D}為", false), None);
         assert_eq!(strip_columns("\u{E00E}\u{E00D}\u{E001}正文", false), None);
+        // Nor is a paragraph the page sets horizontally, though the text as a
+        // whole has more Han than Latin: the page draws it as a block of its
+        // own, beside the columns.
+        assert_eq!(strip_columns("山川异域，风月同天。\nHello world.", false), None);
+        assert_eq!(strip_columns("Hello world.\n\n山川异域，风月同天。", false), None);
+        assert_eq!(strip_columns("山川异域，风月同天。\n岂曰无衣 the of", false),
+                   Some(page_columns("山川异域，风月同天。\n岂曰无衣 the of", false)));
     }
 
     #[test]
