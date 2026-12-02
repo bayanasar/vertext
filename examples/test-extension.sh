@@ -266,6 +266,31 @@ check "its Rust is highlighted"                 '<span class="kw">fn</span>' "$t
 check "the tabset is passed whole"              'class="vertext-raw"' "$tabsout"
 check "the prose around it is in columns"       '<span class="vertext-upright">後</span>' "$tabsout"
 
+# Images, callouts and a tabset of prose (#124). An image in a sentence is a
+# box in its column; one on its own, and a numbered figure, are set whole
+# between the columns, where laid out they were their alternative text. A
+# callout keeps its frame and title and a tabset its tabs, with only their
+# text laid out.
+printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30"/></svg>' \
+  > "$work/a.svg"
+printf '%s\n' '---' 'title: "圖與框"' 'vertext: true' 'filters: [vertext]' \
+  'format: {vertext-html: default}' '---' '' '句中有圖 ![小](a.svg) 在此。' '' \
+  '![單獨成段的圖](a.svg)' '' '![帶編號的圖](a.svg){#fig-a}' '' \
+  '::: {.callout-note}' '## 注意' '' '標註框裏的中文。' ':::' '' \
+  '::: {.panel-tabset}' '## 甲' '' '標籤頁甲的中文。' '' '## 乙' '' '標籤頁乙的中文。' ':::' \
+  '' '後文' > "$work/figs.qmd"
+quarto render "$work/figs.qmd" --quiet
+figsout="$work/figs.html"
+check        "an image in a sentence is a box in its column" 'vertext-math"><img'    "$figsout"
+check        "a figure is passed whole"         '<figure'                       "$figsout"
+check        "a numbered figure keeps its number" 'id="fig-a"'                  "$figsout"
+check_absent "a figure's text is not laid out"  '<span class="vertext-upright">單</span>' "$figsout"
+check        "a callout keeps its frame"        'callout-note'                  "$figsout"
+check        "a callout keeps its title"        'callout-title-container'       "$figsout"
+check        "a callout's text is in columns"   '<span class="vertext-upright">框</span>' "$figsout"
+check        "a tabset of prose keeps its tabs" 'nav-tabs'                      "$figsout"
+check        "a tab's text is in columns"       '<span class="vertext-upright">籤</span>' "$figsout"
+
 # A title with more Latin than Han over a Chinese page is a column. Set by its
 # own script it stood horizontal: a heading follows the body it heads now, and
 # the title opens the first section's strip so that it has one.

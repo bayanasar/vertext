@@ -888,6 +888,9 @@ local function content_of(block)
     Math = keep,
     Note = keep,
     Cite = keep,
+    -- An image in a sentence is a box in its column, like a formula: the
+    -- wire carries its place and the page gets the image back (#124).
+    Image = keep,
     Span = function(el)
       if not is_labelled(el) then return nil end
       table.insert(kept, el.content)
@@ -1528,6 +1531,52 @@ function Pandoc(doc)
     return spans >= 2 or (spans == 1 and named)
   end
 
+  -- A figure is set as the horizontal page sets it, between the columns, like
+  -- code and a display formula: an image is a picture, not a run of slots,
+  -- and laid out it was only its alternative text, twice over with its
+  -- caption (#124). A figure is pandoc's `Figure`, a paragraph of nothing but
+  -- images (pandoc 2's implicit figure among them), or Quarto's numbered
+  -- float (`{#fig-a}`) when it holds an image.
+  local function only_images(block)
+    if block.t ~= "Para" and block.t ~= "Plain" then return false end
+    local images = 0
+    for _, inline in ipairs(block.content) do
+      if inline.t == "Image" then
+        images = images + 1
+      elseif inline.t ~= "Space" and inline.t ~= "SoftBreak" and inline.t ~= "LineBreak" then
+        return false
+      end
+    end
+    return images > 0
+  end
+
+  local function is_figure(block)
+    if block.t == "Figure" or only_images(block) then return true end
+    if block.t ~= "Div" or block.attributes["__quarto_custom_type"] ~= "FloatRefTarget" then
+      return false
+    end
+    local found = false
+    walk(block, { Image = function() found = true end })
+    return found
+  end
+
+  -- Quarto's callouts and tabsets reach this pass as Divs whose children are
+  -- slots, and Quarto builds the frame, the title and the tabs from those
+  -- slots after it. Poured into the strip, the frame and the tabs were gone
+  -- and a tab's name followed its text (#124). So the node stays as it came,
+  -- and only the slots that hold text are laid out: a callout's second slot
+  -- (its first is the title), and every other slot of a tabset (content, then
+  -- the tab's name). Titles and names stay as they are, set by the browser in
+  -- the page's writing mode.
+  local TEXT_SLOTS = {
+    Callout = function(i) return i == 2 end,
+    Tabset = function(i) return i % 2 == 1 end,
+  }
+  local function text_slots(block)
+    if block.t ~= "Div" then return nil end
+    return TEXT_SLOTS[block.attributes["__quarto_custom_type"] or ""]
+  end
+
   -- Lays out a list of blocks into strips, keeping the boxes an author drew.
   --
   -- A Div that carries a class is a box on the page: a card, a panel, a note
@@ -1548,7 +1597,7 @@ function Pandoc(doc)
       -- A RawBlock at this point is a strip `Div` already rendered; emitting it
       -- as-is keeps an author's explicit fences intact.
       if not is_strip(block) and not is_quarto_chrome(block)
-          and (holds_raw_block(block) or is_code(block)) then
+          and (holds_raw_block(block) or is_code(block) or is_figure(block)) then
         -- Passed through, but NOT unstyled. The region it lands in is
         -- `writing-mode: vertical-rl`, so already-rendered HTML inherits it and a
         -- code listing comes out running down the page one character at a time.
@@ -1561,6 +1610,17 @@ function Pandoc(doc)
       elseif is_strip(block) or is_quarto_chrome(block) then
         flush()
         table.insert(rendered, block)
+      elseif text_slots(block) then
+        flush()
+        local is_text, slots = text_slots(block), {}
+        for i, slot in ipairs(block.content) do
+          if is_text(i) and slot.t == "Div" then
+            table.insert(slots, pandoc.Div(lay_out(slot.content), slot.attr))
+          else
+            table.insert(slots, slot)
+          end
+        end
+        table.insert(rendered, pandoc.Div(slots, block.attr))
       elseif is_box(block) then
         flush()
         table.insert(rendered, pandoc.Div(lay_out(block.content), block.attr))

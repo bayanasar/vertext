@@ -399,6 +399,72 @@ def code_problems(pandoc):
     return fails
 
 
+# Images, a callout and a tabset of prose (#124). An image in a sentence comes
+# back as an image in a box in its column; one on its own (pandoc 3's `Figure`,
+# pandoc 2's implicit figure) is passed whole. A callout and a tabset arrive as
+# Quarto's nodes, written here as CODE's tabset is: the callout's title slot
+# and the tabs' names stay as they came, the text slots are laid out.
+FIGURES = f"""---
+vertext: true
+---
+
+句中有圖 ![小](a.svg) 在此。
+
+![單獨的圖](b.svg)
+
+::: {{quarto-custom="true" quarto-custom-type="Callout" quarto-custom-context="Block"}}
+{TABSET_SLOT}
+注意
+:::
+{TABSET_SLOT}
+框裏的中文。
+:::
+:::
+
+::: {{quarto-custom="true" quarto-custom-type="Tabset" quarto-custom-context="Block"}}
+{TABSET_SLOT}
+頁甲的中文。
+:::
+{TABSET_SLOT}
+名甲
+:::
+:::
+
+後文
+"""
+
+
+def figures_problems(pandoc):
+    """An image in a sentence is a box in its column, a figure is passed whole,
+    and a callout's and a tabset's text slots are laid out in place."""
+    with tempfile.NamedTemporaryFile("w", suffix=".lua", encoding="utf-8",
+                                     delete=False) as f:
+        f.write(QUARTO_NAMES)
+    try:
+        html, stderr = render(pandoc, FIGURES, extra=(f"--lua-filter={f.name}",))
+    finally:
+        os.unlink(f.name)
+    if stderr.strip():
+        return [f"figures: the filter complained\n     {stderr.strip()[:200]}"]
+    fails = []
+    if not re.search(r'<span class="vertext-math"><img [^>]*src="a\.svg"', html):
+        fails.append("figures: the image in the sentence is not a box in its column")
+    raws = html.split('<div class="vertext-raw">')[1:]
+    if len(raws) != 1 or 'src="b.svg"' not in raws[0]:
+        fails.append(f"figures: {len(raws)} `vertext-raw` blocks, want 1, the figure whole")
+    for ch, what in [("單", "the figure's text"), ("名", "the tab's name"), ("注", "the callout's title")]:
+        if f'<span class="vertext-upright">{ch}</span>' in html:
+            fails.append(f"figures: {what} was laid out; it stays as it came")
+    for ch, what in [("框", "the callout's text"), ("頁", "the tab's text"),
+                     ("句", "the sentence"), ("後", "the prose after")]:
+        if f'<span class="vertext-upright">{ch}</span>' not in html:
+            fails.append(f"figures: {what} is not in a column")
+    for name in ("注意", "名甲"):
+        if name not in html:
+            fails.append(f"figures: `{name}` is gone; a title or a tab's name stays")
+    return fails
+
+
 # Boxes an author drew (#135): a Div with a class keeps its class and has its
 # own strips, and hand-written `<p class>` and `<h2 class>` come back as a box
 # and a heading, not as tags around a strip. A paragraph of nothing but spans
@@ -1011,6 +1077,7 @@ def main():
     fails += panel_problems(args.pandoc)
     fails += code_problems(args.pandoc)
     fails += boxes_problems(args.pandoc)
+    fails += figures_problems(args.pandoc)
     fails += title_problems(args.pandoc)
 
     fails += versions_agree()
@@ -1061,8 +1128,14 @@ def main():
     print(f"      a block of raw HTML with markdown inside passes through whole "
           f"and horizontal, once, between columns.")
     print(f"      a code block, a notebook cell and a tabset of code at the top "
-          f"level reach pandoc whole and highlighted; code beside prose is "
-          f"still a code strip.")
+          f"level or in a box reach pandoc whole and highlighted; code beside "
+          f"prose in a Div with no class is still a code strip.")
+    print(f"      a Div with a class keeps it and lays out its own strips; "
+          f"hand-written <p class> and <h2> come back as a box and a heading, "
+          f"and a row of spans as small boxes.")
+    print(f"      an image in a sentence is a box in its column and a figure is "
+          f"passed whole; a callout and a tabset keep their titles and lay out "
+          f"their text.")
     print(f"      a title with more Latin than Han over a Chinese section is a "
           f"column of that section's strip.")
     print(f"      and the handshake refuses {len(stubs)} binaries that do not "

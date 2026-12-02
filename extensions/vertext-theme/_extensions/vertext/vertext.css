@@ -746,3 +746,16 @@ body .vertext-inline + .vertext-inline > .vertext {
   height: max-content;
   max-height: var(--vertext-column-height, calc(var(--vertext-column-chars, 34) * var(--vertext-cell)));
 }
+
+/* Images (#124). One in a sentence is a box in its column, like a formula,
+   and no longer than the column; a figure is set whole between the columns,
+   no deeper than the column is long. */
+.vertext-math img {
+  max-block-size: var(--vertext-column-height, calc(var(--vertext-column-chars, 34) * var(--vertext-cell)));
+  max-inline-size: var(--vertext-wrap, 80ch);
+  vertical-align: middle;
+}
+.vertext-raw img {
+  max-height: var(--vertext-column-height, calc(var(--vertext-column-chars, 34) * var(--vertext-cell)));
+  width: auto;
+}
