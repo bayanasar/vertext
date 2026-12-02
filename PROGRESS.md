@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-02
 owner: maintainer
-stage: 0.5.0 declared on the M24 branch, awaiting review and its tag (#137); 0.4.0 is the latest release
+stage: 0.5.0 tagged and on crates.io (#137); its GitHub release is pending (#140); main is 0.6.0-dev
 <!-- /progress -->
 
 ## What this is
@@ -1462,7 +1462,29 @@ nothing in the core may foreclose it.
   with the filter's handshake failing the whole page falls back to
   horizontal, and 3 of the 9 came out red instead.
 
+- **0.5.0 is tagged and on crates.io** (#137). The review approved
+  `0d8e29a` on #138 with `version` its only red gate, reading `awaits its
+  tag v0.5.0, nothing else`. `v0.5.0`, a lightweight tag, was pushed on that
+  commit; #138 was closed and reopened, its run was green, `version`
+  included, 25 statuses, and main was fast-forwarded to it. The public
+  mirror's main and `v0.5.0` are at `0d8e29a`. Both archives were built
+  from a clean checkout of the tag in the CI image (rustc 1.99.1), and
+  again from two more checkout paths with the same bytes:
+  `vertext-quarto-0.5.0.zip` (sha256 `2e32a3cf…`), whose five files match
+  `v0.5.0:extensions/vertext/` byte for byte, and `vertext-wasm-0.5.0.zip`
+  (`a6206449…`), whose glue matches `examples/wasm/vertext.mjs` and whose
+  module carries no build-machine path. `cargo publish --workspace` from a
+  clean worktree of the tag put all three crates on crates.io at 0.5.0,
+  2026-12-02 07:50 UTC. Each `.crate`, downloaded back, matches crates.io's
+  checksum and names `0d8e29a` in its `.cargo_vcs_info.json`, and
+  `cargo install vertext-cli --version 0.5.0 --locked` into an empty root
+  prints `vertext 0.5.0`.
+
 ## Not sealed
+
+- **0.5.0's GitHub release is not up yet** (#140). Until it is, the
+  README's `quarto add` URL for 0.5.0 answers 404 and the documentation
+  site cannot take 0.5.0; both archives and the release notes wait on #140.
 
 - **M24 is measured in Chrome only.** Boxes, the Latin gap, images,
   callouts and tabsets were run in Chrome 152; Firefox and Safari were not.
