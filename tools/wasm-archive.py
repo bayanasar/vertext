@@ -24,8 +24,14 @@ The builder refuses to write the archive when
 The last one is not hypothetical. A release `.wasm` keeps the source location
 of every panic site, and for dependencies that is the absolute path of the
 crate under `$CARGO_HOME` -- a build-machine home directory, in a published
-file. The module is built here with those prefixes remapped, into its own
-target directory so the development build is left alone, and then checked.
+file. The standard library's own sites read `/rustc/<commit-hash>/library/...`
+on every machine, except that a toolchain with the `rust-src` component
+installed maps that prefix back to its local copy of the source, and the
+generic code instantiated in vertext then names a path under the sysroot. The
+module is built here with all three prefixes remapped (cargo home, checkout,
+and the sysroot's `rust-src`, back to the `/rustc/<commit-hash>` it stands
+for), into its own target directory so the development build is left alone,
+and then checked.
 
 The zip is reproducible in the same way as the filter's: sorted entries, fixed
 timestamps, constant permissions. With the paths remapped the module no longer
@@ -61,19 +67,52 @@ MODULE_NAME = "vertext.wasm"
 EPOCH = (1980, 1, 1, 0, 0, 0)
 
 
+def rustc_facts():
+    """The sysroot and commit hash of the rustc cargo will run here."""
+    rustc = os.environ.get("RUSTC", "rustc")
+    sysroot = subprocess.run([rustc, "--print", "sysroot"], cwd=ROOT, check=True,
+                             capture_output=True, text=True).stdout.strip()
+    version = subprocess.run([rustc, "-vV"], cwd=ROOT, check=True,
+                             capture_output=True, text=True).stdout
+    commit = next((line.split(":", 1)[1].strip() for line in version.splitlines()
+                   if line.startswith("commit-hash:")), "unknown")
+    return pathlib.Path(sysroot), commit
+
+
+def inside(prefix, names):
+    """What a path under `prefix` begins with, as bytes to look for.
+
+    A path inside a directory is the directory, a slash and one of its entries.
+    Looking for the bare prefix instead finds it inside paths that are fine: a
+    checkout at `/src` would match every `library/core/src/...` the standard
+    library carries."""
+    return [f"{prefix}/{name}/".encode() for name in names]
+
+
 def build():
     home = pathlib.Path.home()
     cargo_home = pathlib.Path(os.environ.get("CARGO_HOME", home / ".cargo")).resolve()
-    flags = [f"--remap-path-prefix={cargo_home}=/cargo",
-             f"--remap-path-prefix={ROOT}=/vertext"]
+    sysroot, commit = rustc_facts()
+    rust_src = sysroot / "lib" / "rustlib" / "src" / "rust"
+    # Each prefix, what it becomes, and the entries a path under it starts with.
+    remaps = [(cargo_home, "/cargo", ["registry", "git"]),
+              (ROOT, "/vertext", [entry.name for entry in ROOT.iterdir()]),
+              (rust_src, f"/rustc/{commit}", ["library"])]
+    flags = [f"--remap-path-prefix={prefix}={to}" for prefix, to, _ in remaps]
     env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
     env.pop("RUSTFLAGS", None)
     subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "vertext-wasm",
                     "--target", "wasm32-unknown-unknown", "--target-dir", str(TARGET)],
                    cwd=ROOT, env=env, check=True)
-    # What must not survive: the paths just remapped, and any home directory.
-    # A container may run with HOME=/, which would match every module.
-    paths = [str(p).encode() for p in (cargo_home, ROOT, home) if str(p) != "/"]
+    # What must not survive: a path under any prefix just remapped (unless it
+    # was already what it is remapped to, as with a checkout at /vertext), the
+    # sysroot, and any home directory. A container may run with HOME=/, which
+    # would match every module.
+    paths = [p for prefix, to, names in remaps if str(prefix) != to
+             for p in inside(prefix, names)]
+    paths += inside(sysroot, ["lib"])
+    if str(home) != "/":
+        paths.append(f"{home}/".encode())
     return paths + [b"/home/", b"/Users/", b"/root/"]
 
 

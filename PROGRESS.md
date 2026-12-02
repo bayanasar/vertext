@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-02
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev; M26 makes the wasm archive build the same on any machine (#131)
 <!-- /progress -->
 
 ## What this is
@@ -1484,6 +1484,20 @@ nothing in the core may foreclose it.
   `quarto add` command for 0.5.0 works and the documentation site can
   take it.
 
+- **The wasm archive builds the same on any machine** (#131). With the
+  `rust-src` component installed, rustc names the standard library's
+  generic code by its local copy of the source, under the sysroot, instead
+  of `/rustc/<commit-hash>/`. `tools/wasm-archive.py` now remaps that copy
+  back to `/rustc/<commit-hash>`, taken from the rustc cargo runs, and its
+  leak check looks for a prefix followed by one of its entries, so a
+  checkout at `/src` no longer matches the standard library's own
+  `library/core/src/...`. In the CI image (rustc 1.99.1) the archive has one
+  sha256 from `/build/vt` and `/src`, and the same after `rustup component
+  add rust-src`. Before, the checkout at `/src` was refused, and with
+  `rust-src` the archive went out carrying the sysroot path under
+  `/usr/local/rustup`, which no check looked for. Red with the `rust-src`
+  remap removed, naming the sysroot.
+
 ## Not sealed
 
 - **M24 is measured in Chrome only.** Boxes, the Latin gap, images,
@@ -1729,11 +1743,3 @@ nothing in the core may foreclose it.
   CI also runs on **every branch** now, not only `main` and pull requests. Under
   C14 a work branch carries a milestone's commits for days before any MR exists,
   and until this it ran no gate until the MR opened.
-- **The wasm archive cannot be built where the toolchain has `rust-src`**
-  (#131). With the component installed, rustc writes the standard library's
-  generic code under the local `rust-src` path instead of `/rustc/<hash>/`,
-  and `tools/wasm-archive.py` remaps only `$CARGO_HOME` and the checkout, so
-  it refuses the module for carrying a home directory. The refusal is right;
-  the cost is that 0.4.0's archive was built in the CI image, which has no
-  `rust-src`, and the docstring's claim of one sha256 per toolchain on any
-  machine does not hold on such a machine.
