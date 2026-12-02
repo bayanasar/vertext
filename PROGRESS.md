@@ -1,9 +1,9 @@
 # PROGRESS — vertext
 
 <!-- progress -->
-updated: 2026-12-01
+updated: 2026-12-02
 owner: maintainer
-stage: 0.4.0 released on crates.io and GitHub (#128, #130); main is 0.5.0-dev
+stage: 0.5.0 declared on the M24 branch, awaiting review and its tag (#137); 0.4.0 is the latest release
 <!-- /progress -->
 
 ## What this is
@@ -1407,7 +1407,71 @@ nothing in the core may foreclose it.
   filter from the zip, checked against its sha256, and the theme from the
   tag, checked to be `353fd41`. Its full build passes.
 
+- **A vertical page keeps the boxes an author drew** (#135). A Div with a
+  class keeps its id, classes and attributes, and its blocks are laid out
+  inside it by the same walk as the page's; a Div with no class still joins
+  the running text, and Quarto's custom nodes are not boxes. Hand-written
+  `<p class>…</p>` and `<h1>`–`<h6>`, which pandoc hands a filter as a tag, the
+  text and a tag, are read back as a box and a heading first, and a
+  paragraph of nothing but spans is a row of small boxes, one per span, each
+  with its classes. Code in a box goes to pandoc whole. Measured on the docs
+  site's crew page, its 12-01 source, under Quarto 1.11.9: `vertext-raw`
+  blocks 2 → 0, every `.crew-*` class kept but `crew-label`, a span inside
+  running text. A row of small boxes begins at the columns' head: the first
+  keeps the space a strip keeps before its first character, the ones after
+  it follow on; measured on a card, each row's first glyph at 18px, as the
+  column beside it, where it was 0px.
+  `filter-golden`'s `boxes` set, 10 checks, is red in 10 with
+  the filter before and green after, under pandoc 3.10 here and 2.17 in the
+  CI image; its two `::: {.aside}` fixtures became `::: {#aside}` so that
+  code still crosses the wire in them. The same source rendered as `html`
+  and as `vertext-theme-html` with one stylesheet in logical properties has
+  the same boxes, screenshotted in Chrome 152.
+
+- **A Latin word wider than a cell keeps the line gap beside it** (#136).
+  Its box set its line's width with nothing beside it, so two such words at
+  one height in neighbouring lines touched and read as one. Half the gap
+  pads each side, inside the box. The price: a word no wider than a cell
+  still makes a line one pitch wide, but one between a cell and the pitch
+  (`Lua`, `CSS`, `API`) widens its line by up to the gap, so such lines
+  stand a few pixels wider than their neighbours. `page-geometry`'s
+  `long-latin` measures the letters of side-by-side words: 0px apart
+  before, 9px, the gap at an 18px cell, after, over 32 pairs; its
+  `middling-latin` checks 33 words between a cell and the pitch, each box
+  the pitch or the word and the gap, whichever is wider: 27px for a 27px
+  word before, 36px after. Both in Chrome 152; `progression-scroll`,
+  `script-centres`, `punctuation-ink` and `browser-golden` stay green.
+
+- **Images, callouts and tabsets of prose are set on a vertical page** (#124).
+  An image in a sentence is kept like a formula, a box in its column; a
+  figure (pandoc's `Figure`, a paragraph of images, Quarto's numbered float
+  holding one) goes to pandoc whole between the columns; a callout or a
+  tabset stays Quarto's node with only its text slots laid out, so Quarto
+  builds the frame, the title and the tabs. `test-extension.sh` adds 9
+  checks under Quarto 1.11.9. With main's filter, its handshake passing
+  and the run's 119 older checks green, so that the page is vertical, 8
+  are red: no figure, no number, the figure's alternative text laid out,
+  the image in a sentence not a box, no callout frame, title or text in
+  columns, no tabs. The tab's text was in columns then too, flattened into
+  the strip. The callout's check looks only in the callout's body, for a
+  character only its text has (#139): before that it passed on the
+  page's title alone, and it is red with callouts left flat.
+  `filter-golden`'s `figures` set, hand-built nodes, is red in 7 with
+  main's filter and green after, under pandoc 3.10 and 2.17. A count of
+  the checks red before is only worth taking on a page that is vertical:
+  with the filter's handshake failing the whole page falls back to
+  horizontal, and 3 of the 9 came out red instead.
+
 ## Not sealed
+
+- **M24 is measured in Chrome only.** Boxes, the Latin gap, images,
+  callouts and tabsets were run in Chrome 152; Firefox and Safari were not.
+  A callout's accent bar is Quarto's `border-left`, so on a vertical page it
+  stands at the box's left, the end of its reading, not its start. Inline
+  formatting is still flattened: a span inside running text (the crew
+  page's `所司` label), emphasis and links lose their markup. The docs
+  site's crew cards need their stylesheet in logical properties to look
+  right vertically; that change is the site's, after it takes 0.5.0.
 
 - **Two kinds of group still have no bound.** Only a mark that repeats the
   one before it is let go (#100), so a run of two marks in turn is still one
@@ -1509,6 +1573,13 @@ nothing in the core may foreclose it.
   has not been started (#67).
 
 ## Decisions
+
+- 2026-12-02 **A Div with a class is a box on a vertical page; one with no
+  class joins the running text.** A class is how an author names a thing to
+  style, and with it kept the page and its vertical copy share one structure
+  and one stylesheet; the maintainer asked that the two differ by one tag. A
+  bare Div is most often a language or an id, which never meant a box, and
+  leaving it in the strip keeps code beside prose crossing the wire.
 
 - 2026-10-26 **A Mongolian paragraph is justified by the browser at its
   spaces; a Chinese one is not** (#104, #105). The browser breaks the lines,
