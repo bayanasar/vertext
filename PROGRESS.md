@@ -1,9 +1,9 @@
 # PROGRESS — vertext
 
 <!-- progress -->
-updated: 2026-11-09
+updated: 2026-12-01
 owner: maintainer
-stage: 0.4.0 tagged and merged, not yet on crates.io or a GitHub release (#128, #130); main is 0.5.0-dev
+stage: 0.4.0 released on crates.io and GitHub (#128, #130); main is 0.5.0-dev
 <!-- /progress -->
 
 ## What this is
@@ -1326,9 +1326,9 @@ nothing in the core may foreclose it.
   3.9. `test-extension.sh` checks the cell and a tabset of Python and Rust
   under Quarto: 8 checks red with main's filter, green after. The structure
   fixture's code block moved into a block with prose, where the code mode
-  still crosses the wire. The docs site's check that its vertical ML pages
-  have as many code strips as the English pages have `<pre>` will need to
-  count `<pre>` when it takes this. In Firefox 140 the page looks as it
+  still crosses the wire. The docs site took this with 0.4.0, and its check
+  now counts `<pre>` on each vertical ML page against the horizontal page,
+  and passes. In Firefox 140 the page looks as it
   does in Chrome 152; Safari was not run.
 
 - **A title with more Latin than Han stands in a column** (#126). A Chinese
@@ -1380,7 +1380,7 @@ nothing in the core may foreclose it.
   strip's rule says `bottom: 0` now asks that it place the strip by the
   region. Firefox and Safari were not run.
 
-- **0.4.0 is tagged and merged** (#128). The review approved `353fd41` on
+- **0.4.0 is released** (#128, #130). The review approved `353fd41` on
   #129 with `version` its only red gate, reading `awaits its tag v0.4.0,
   nothing else`. `v0.4.0`, a lightweight tag, was pushed on that commit and
   its push run was green throughout; #129 was closed and reopened, its new
@@ -1394,8 +1394,18 @@ nothing in the core may foreclose it.
   `examples/wasm/vertext.mjs` and whose module carries no build-machine
   path. `cargo publish --workspace --dry-run` from a clean checkout of the
   tag packages and verifies all three crates, each naming `353fd41` in its
-  `.cargo_vcs_info.json`. The downstream documentation site's install
-  script now pins `353fd41` for the binary, the filter and the theme alike.
+  `.cargo_vcs_info.json`. The same command without `--dry-run` put all
+  three crates on crates.io at 0.4.0, 2026-11-09 10:06 UTC. Each `.crate`,
+  downloaded back, matches crates.io's checksum and names `353fd41`, and
+  `cargo install vertext-cli --version 0.4.0 --locked` into an empty root
+  prints `vertext 0.4.0`. The public mirror's `v0.4.0` release went up
+  2026-11-10 and is Latest. Both of its download URLs answer 200 with the
+  sha256s above, so the README's `cargo install` and `quarto add` commands
+  work. `v0.3.0`'s release, with both of its archives, went up 2026-11-09,
+  and its two URLs answer 200 (#101). The downstream documentation site
+  installs from the release (#43): the binary comes from crates.io, the
+  filter from the zip, checked against its sha256, and the theme from the
+  tag, checked to be `353fd41`. Its full build passes.
 
 ## Not sealed
 
@@ -1484,27 +1494,6 @@ nothing in the core may foreclose it.
   no language; Noto Sans SC keeps the Mainland corner under `zh-TW`. A Taiwan
   or Hong Kong page needs a Taiwan face and its language declared, so CLReq
   2.1.2 is Partial.
-
-- **The docs site takes vertext from a commit, not a release** (#9, step 2;
-  #43). Its binary, filter and theme now come from one commit, `353fd41`,
-  the commit of `v0.4.0`, and nothing is vendored, so its halves are a pair.
-  Installing from the release waits on 0.4.0 reaching crates.io and its
-  GitHub release; that switch belongs to that site's owner.
-
-- **0.4.0 is not on crates.io yet** (#128). `cargo publish --workspace` is
-  the maintainer's to run, from a clean checkout of the tag; its dry run
-  passes. Missing: the publish, each `.crate` downloaded back naming
-  `353fd41`, and `cargo install vertext-cli --version 0.4.0 --locked` into
-  an empty root printing `vertext 0.4.0`. Until then the README's `cargo
-  install` command fails.
-
-- **Neither the `v0.3.0` nor the `v0.4.0` GitHub release is up yet** (#101,
-  #130). Both sets of notes and archives are in those issues for the public
-  mirror's owner to publish, as for `v0.2.0`. `v0.3.0`'s precondition, its
-  crates on crates.io, holds; `v0.4.0`'s does not yet. Missing: the
-  releases, and their four download URLs answering 200. Until then the
-  README's `quarto add` command answers 404, and a browser host has only a
-  build from source, since no release carries the wasm archive yet (#46).
 
 - **Justification is measured in Chrome only.** The gate sets a page as a
   browser without `text-justify` would by taking the property out of the
