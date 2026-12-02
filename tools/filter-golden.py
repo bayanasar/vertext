@@ -104,9 +104,10 @@ FRONT = "---\nvertext: true\nvertext-progression: lr\n---\n\n"
 # Every block kind the filter encodes specially, each carrying bichig. The
 # classes are what the wire protocol's mode markers turn into on the other side:
 # if a marker stopped being written, or the binary's reserved range moved, the
-# text still arrives and the STRUCTURE does not. The code block sits in a Div
-# beside prose, the one place code still crosses the wire in this mode: at the
-# top level it goes to pandoc whole (CODE below).
+# text still arrives and the STRUCTURE does not. The code block sits beside
+# prose in a Div with no class, one of the places code still crosses the wire in
+# this mode: at the top level, or in a box (a Div with a class), it goes to
+# pandoc whole (CODE and BOXES below).
 STRUCTURE = FRONT + """# ᠨᠣᠮ heading
 
 ᠰᠠᠶᠢᠨ
@@ -121,7 +122,7 @@ STRUCTURE = FRONT + """# ᠨᠣᠮ heading
 |---|---|
 | ᠨᠡᠷ᠎ᠡ | x |
 
-::: {.aside}
+::: {#aside}
 code below
 
 ```
@@ -286,7 +287,8 @@ def panel_problems(pandoc):
 # Code at the top level, where pandoc highlights it: a fenced block, a notebook
 # cell, and a tabset of code as Quarto 1.11.9 hands it to a filter (dumped from
 # a render: a Div typed `Tabset` whose slots alternate content and title). A
-# Div with prose beside its code is still laid out, its code in a code strip.
+# Div with no class, prose beside its code, is still poured into the running
+# strip, its code in a code strip.
 # Quarto's attribute names begin with `__`, which pandoc's markdown cannot
 # write, so the fixture writes `quarto-custom-…` and QUARTO_NAMES renames them
 # before the filter runs.
@@ -343,7 +345,7 @@ Burn
 :::
 :::
 
-::: {{.aside}}
+::: {{#aside}}
 說明
 
 ```
@@ -394,6 +396,71 @@ def code_problems(pandoc):
     if '<span class="vertext-upright">前</span>' not in html \
             or '<span class="vertext-upright">後</span>' not in html:
         fails.append("code: the prose around the code is not in columns")
+    return fails
+
+
+# Boxes an author drew (#135): a Div with a class keeps its class and has its
+# own strips, and hand-written `<p class>` and `<h2 class>` come back as a box
+# and a heading, not as tags around a strip. A paragraph of nothing but spans
+# is a row of small boxes, one per span, each with its classes. The same source
+# set horizontally is the same structure, so one stylesheet serves both.
+BOXES = """---
+vertext: true
+---
+
+前文
+
+::: {.card}
+<h2 class="title">卡片標題</h2>
+<p class="desc">卡片裏的中文</p>
+
+<div class="head"><span class="name">甲某</span> <span class="role">編輯</span></div>
+
+<div class="skills"><span>協調</span><span>治理</span></div>
+
+```python
+import torch
+```
+:::
+
+後文
+"""
+
+
+def boxes_problems(pandoc):
+    """A classed Div is a box with its own strips; its tags and spans keep their
+    classes; its code goes to pandoc whole."""
+    html, stderr = render(pandoc, BOXES)
+    if stderr.strip():
+        return [f"boxes: the filter complained\n     {stderr.strip()[:200]}"]
+    fails = []
+    for want, what in [
+        ('<div class="card">', "the box keeps its class"),
+        ('<div class="desc">', "a hand-written `<p class>` is a box with its class"),
+        ('<div class="vertext-inline name">', "a named span is a small box with its class"),
+        ('<div class="vertext-inline role">', "a second named span is its own box"),
+        ("vertext-column-h2", "a hand-written `<h2>` is a heading column"),
+        ('<pre class="sourceCode', "code in a box goes to pandoc whole"),
+    ]:
+        if want not in html:
+            fails.append(f"boxes: no `{want}`: {what}")
+    if '<p class="desc">' in html:
+        fails.append("boxes: the `<p>` tag is still on the page around a strip")
+    # The heading's one other copy is its table-of-contents anchor.
+    if html.count('<h2 class="title') != 1 or "vertext-toc-anchor" not in html:
+        fails.append("boxes: the `<h2>` is not one heading with its anchor")
+    if html.count('<div class="card">') != 1:
+        fails.append("boxes: the card is on the page more than once")
+    skills = html.split('<div class="skills">')[1] if '<div class="skills">' in html else ""
+    if skills.split('<div class="vertext-raw">')[0].count('<div class="vertext-inline">') != 2:
+        fails.append("boxes: the row of two unnamed spans is not two small boxes")
+    raws = html.count('<div class="vertext-raw">')
+    if raws != 1:
+        fails.append(f"boxes: {raws} `vertext-raw` blocks, want 1, the code; "
+                     f"the card's text must be laid out")
+    for ch in "前後卡某協":
+        if f'<span class="vertext-upright">{ch}</span>' not in html:
+            fails.append(f"boxes: {ch} is not in a column")
     return fails
 
 
@@ -943,6 +1010,7 @@ def main():
     fails += note_style_problems(args.pandoc)
     fails += panel_problems(args.pandoc)
     fails += code_problems(args.pandoc)
+    fails += boxes_problems(args.pandoc)
     fails += title_problems(args.pandoc)
 
     fails += versions_agree()

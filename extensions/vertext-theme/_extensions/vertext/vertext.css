@@ -709,3 +709,29 @@
   content: "・";
   color: color-mix(in srgb, currentColor 55%, transparent);
 }
+
+/* A span an author named, laid out as its own small box (#135): a name, a
+   role, one tag of a row of tags. The boxes follow one another down the
+   column, as the words they were would. */
+.vertext-inline {
+  display: inline-block;
+  vertical-align: top;
+}
+/* A box this small is as long as its text, not a whole column: a tag two
+   characters long is two cells, as the word was. The column budget still
+   caps it. Its strip keeps the space a strip keeps before its first
+   character, so the first small box in a row begins where the columns
+   beside it begin; the boxes after it in the row follow it without it. */
+body .vertext-inline > .vertext {
+  height: auto;
+  min-block-size: 0;
+  padding-inline: 0;
+  padding-block-end: 0;
+}
+body .vertext-inline + .vertext-inline > .vertext {
+  padding-block-start: 0;
+}
+.vertext-inline .vertext-column {
+  height: max-content;
+  max-height: var(--vertext-column-height, calc(var(--vertext-column-chars, 34) * var(--vertext-cell)));
+}

@@ -203,7 +203,7 @@ so structure only crosses the boundary where the wire protocol carries it:
 | Markdown | Result |
 |---|---|
 | Headings (`#`–`######`) | Own block, level-scaled, with a section rule. Horizontal only when its own text and the first paragraph or list item after it both are; with none after it in the strip, the strip's prose together stands for the page |
-| Fenced / indented code | At the top level of a `vertext: true` or `vertext-page: true` page, passed to pandoc whole and set horizontally between the columns, highlighted and with Quarto's copy button as on any other page. So is a notebook cell, embedded or executed, and a tabset whose every panel is code, which keeps its tabs. Inside a list, a quote, a block with prose beside it or a `::: {.vertext}` fence, a code strip: own block, horizontal, indentation preserved, not highlighted |
+| Fenced / indented code | At the top level of a `vertext: true` or `vertext-page: true` page, passed to pandoc whole and set horizontally between the columns, highlighted and with Quarto's copy button as on any other page. So is a notebook cell, embedded or executed, and a tabset whose every panel is code, which keeps its tabs. So is code in a box (below). Inside a list, a quote, a Div with no class or a `::: {.vertext}` fence, a code strip: own block, horizontal, indentation preserved, not highlighted |
 | Tables | Real `<table>`; rows become columns, cells never hyphenate |
 | Bullet / ordered lists | Each item is its own block, oriented on its own. An ordered item carries its number as text |
 | Paragraphs | Own block, oriented by the rule above |
@@ -212,7 +212,10 @@ so structure only crosses the boundary where the wire protocol carries it:
 | Footnotes (`[^1]`, `^[…]`) | The mark stays in its column as a small box and links to its note. The notes go at the end of the page, where pandoc puts them; on a vertical page the browser sets them in its own vertical text, not this layout |
 | Citations and cross-references (`[@key]`, `@key`, `@eq-x`) | One horizontal box in the column, like an inline formula, filled after layout by citeproc or Quarto's crossref. A long one makes its line as wide as itself. The bibliography goes at the end of the page, set like the footnotes |
 | A labelled formula (`$$…$$ {#eq-x}`) | Under Quarto, numbered and the target of its references, in a paragraph, a list item, a quote or a table cell |
-| A block holding raw HTML (a rendered listing, a plot, hand-written cards) | Passed through whole and set horizontally, markdown inside it included |
+| A box: a Div with a class (`::: {.card}`, or `<div class="card">` with blank lines around its content) | Kept, with its id, classes and attributes, and its blocks laid out inside it, so the vertical page has the boxes the horizontal one has and one stylesheet serves both. Write that stylesheet in logical properties (`max-inline-size`, `margin-block-end`): `max-width` on a vertical page limits the columns' advance, not their length. A Div with no class is poured into the running text. Quarto's callouts and tabsets are not boxes yet |
+| `<p class="x">…</p>`, `<h1>`–`<h6>` written as tags | Read as the paragraph or heading they are: a `<p>` becomes a box with its classes, an `<hN>` a heading |
+| A paragraph of nothing but spans (`<span class="name">…</span> <span class="role">…</span>`, a row of tags) | One small box per span, with its classes, set one after another down the column. A span inside running text is flattened like emphasis |
+| A block holding any other raw HTML (a rendered listing, a plot) | Passed through whole and set horizontally, markdown inside it included |
 | Emphasis, links | **Flattened to their text.** The markup is lost |
 | A list nested inside a list item | Flattened into that item's text |
 | Mongolian inside a code strip | **Rendered in the monospace face, so its letters stay isolated instead of joining** |

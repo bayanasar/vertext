@@ -1180,6 +1180,71 @@ function Div(el)
   return strip
 end
 
+-- Hand-written HTML reaches a filter in pieces. Pandoc parses
+-- `<p class="x">text</p>` as an opening tag, the text, and a closing tag: two
+-- RawBlocks around a Plain. Laid out as they stand, the strip lands between the
+-- tags, and a `<div>` inside a `<p>` makes the browser close the paragraph
+-- early; passed through whole, as a block holding raw HTML is, the text stays
+-- horizontal. So a paragraph or a heading written as tags, with only text
+-- between them, is put back together first: `<p>` as a Div carrying the tag's
+-- id, classes and attributes, `<h1>`–`<h6>` as the Header it is. Any other
+-- tag, or a pair with more than text between, is left as it was (#135).
+local TEXT_TAGS = { p = true, h1 = true, h2 = true, h3 = true, h4 = true, h5 = true, h6 = true }
+
+local function tag_attr(text)
+  local id, classes, attributes = "", {}, {}
+  for key, value in text:gmatch('([%w_:%-]+)%s*=%s*"([^"]*)"') do
+    if key == "id" then
+      id = value
+    elseif key == "class" then
+      for class in value:gmatch("%S+") do table.insert(classes, class) end
+    else
+      table.insert(attributes, { key, value })
+    end
+  end
+  return pandoc.Attr(id, classes, attributes)
+end
+
+local function normalize_tags(blocks)
+  local out, i = {}, 1
+  while i <= #blocks do
+    local block = blocks[i]
+    local merged = false
+    if block.t == "RawBlock" and block.format == "html" then
+      local tag, rest = block.text:match("^%s*<(%a%w?)(%s?[^>]*)>%s*$")
+      tag = tag and tag:lower()
+      if tag and TEXT_TAGS[tag] and not rest:find("/%s*$") then
+        local inlines, j = {}, i + 1
+        while j <= #blocks and (blocks[j].t == "Plain" or blocks[j].t == "Para") do
+          if #inlines > 0 then table.insert(inlines, pandoc.Space()) end
+          for _, inline in ipairs(blocks[j].content) do table.insert(inlines, inline) end
+          j = j + 1
+        end
+        local close = blocks[j]
+        if j > i + 1 and close and close.t == "RawBlock" and close.format == "html"
+            and close.text:lower():match("^%s*</" .. tag .. ">%s*$") then
+          local attr = tag_attr(rest)
+          if tag == "p" then
+            table.insert(out, pandoc.Div({ pandoc.Para(inlines) }, attr))
+          else
+            table.insert(out, pandoc.Header(tonumber(tag:sub(2)), inlines, attr))
+          end
+          i = j + 1
+          merged = true
+        end
+      end
+    end
+    if not merged then
+      if block.t == "Div" then
+        block.content = normalize_tags(block.content)
+      end
+      table.insert(out, block)
+      i = i + 1
+    end
+  end
+  return out
+end
+
 -- Page mode: the whole document is one vertical surface.
 --
 -- Everything that is not already a rendered strip goes through the layout,
@@ -1434,43 +1499,113 @@ function Pandoc(doc)
     end
   end
 
-  for _, block in ipairs(doc.blocks) do
-    -- A RawBlock at this point is a strip `Div` already rendered; emitting it
-    -- as-is keeps an author's explicit fences intact.
-    if not is_strip(block) and not is_quarto_chrome(block)
-        and (holds_raw_block(block) or is_code(block)) then
-      -- Passed through, but NOT unstyled. The region it lands in is
-      -- `writing-mode: vertical-rl`, so already-rendered HTML inherits it and a
-      -- code listing comes out running down the page one character at a time.
-      -- Code is horizontal in this layout by rule -- it is set as a wrapped
-      -- horizontal block, not poured into vertical slots -- and passing the
-      -- markup through untouched silently opted it out of that rule.
-      flush()
-      table.insert(rendered,
-        pandoc.Div({ block }, pandoc.Attr("", { "vertext-raw" }, {})))
-    elseif is_strip(block) or is_quarto_chrome(block) then
-      flush()
-      table.insert(rendered, block)
-    else
-      if block.t == "Header" or block.t == "Div" then
-        -- Flush first so the anchor lands AFTER the strip carrying the text
-        -- before it, keeping the reading order Pandoc will walk.
-        --
-        -- Except the title alone: an anchor is not seen, so nothing has to
-        -- come between the title and the section after it, and the binary
-        -- sets a heading by the body it heads. Flushed alone, a title has no
-        -- body, and `2.3 構建系統——Cargo vs CMake / Bazel / Meson / Make`,
-        -- more Latin than Han, stood horizontal over a vertical page. So the
-        -- title waits and opens the first section's strip; that section's
-        -- anchor lands before the title, a column or two early. A block that
-        -- is seen still flushes the title alone before it.
-        if #pending > 0 then flush() end
-        emit_toc_headings({ block })
-      end
-      table.insert(pending, block)
+  -- A box is a Div an author drew and named with a class. Quarto's own
+  -- machinery, which it still has to find and render after this pass (a
+  -- callout, a tabset: anything carrying `__quarto_custom_type`), is not.
+  local function is_box(block)
+    if block.t ~= "Div" or #block.classes == 0 then return false end
+    if is_quarto_chrome(block) or is_strip(block) then return false end
+    if block.attributes["__quarto_custom_type"] then return false end
+    for _, class in ipairs(block.classes) do
+      if class:match("^vertext") then return false end
     end
+    return true
   end
-  flush()
+
+  -- A paragraph made of nothing but spans, two or more or one with a class:
+  -- `<span class="crew-name">…</span> <span class="crew-role">…</span>`.
+  local function is_span_row(block)
+    if block.t ~= "Plain" and block.t ~= "Para" then return false end
+    local spans, named = 0, false
+    for _, inline in ipairs(block.content) do
+      if inline.t == "Span" then
+        spans = spans + 1
+        if #inline.classes > 0 then named = true end
+      elseif inline.t ~= "Space" and inline.t ~= "SoftBreak" and inline.t ~= "LineBreak" then
+        return false
+      end
+    end
+    return spans >= 2 or (spans == 1 and named)
+  end
+
+  -- Lays out a list of blocks into strips, keeping the boxes an author drew.
+  --
+  -- A Div that carries a class is a box on the page: a card, a panel, a note
+  -- set apart. Before, its blocks were poured into the one strip with
+  -- everything else, so the box and its class were gone and a hand-written
+  -- card came out as a stretch of the running text. Now the Div stays, with
+  -- its id, classes and attributes, and its own blocks are laid out inside it
+  -- by this same walk. A page and its vertical copy then share one structure
+  -- and one stylesheet, and differ only by the format that set them (#135).
+  --
+  -- `rendered` and `pending` are swapped for the box's own lists while its
+  -- content is walked, so `flush` and `emit_toc_headings` write into the box.
+  local lay_out
+  function lay_out(blocks)
+    local outer_rendered, outer_pending = rendered, pending
+    rendered, pending = {}, {}
+    for _, block in ipairs(blocks) do
+      -- A RawBlock at this point is a strip `Div` already rendered; emitting it
+      -- as-is keeps an author's explicit fences intact.
+      if not is_strip(block) and not is_quarto_chrome(block)
+          and (holds_raw_block(block) or is_code(block)) then
+        -- Passed through, but NOT unstyled. The region it lands in is
+        -- `writing-mode: vertical-rl`, so already-rendered HTML inherits it and a
+        -- code listing comes out running down the page one character at a time.
+        -- Code is horizontal in this layout by rule -- it is set as a wrapped
+        -- horizontal block, not poured into vertical slots -- and passing the
+        -- markup through untouched silently opted it out of that rule.
+        flush()
+        table.insert(rendered,
+          pandoc.Div({ block }, pandoc.Attr("", { "vertext-raw" }, {})))
+      elseif is_strip(block) or is_quarto_chrome(block) then
+        flush()
+        table.insert(rendered, block)
+      elseif is_box(block) then
+        flush()
+        table.insert(rendered, pandoc.Div(lay_out(block.content), block.attr))
+      elseif is_span_row(block) then
+        -- A line of labelled spans (a name and a role, a row of tags) is a row
+        -- of small boxes, not a sentence: run together into one strip, `協調`
+        -- `治理` `調度` read as one word and the classes that set them apart are
+        -- gone. Each span becomes its own box around its own strip, carrying
+        -- its classes, and `vertext-inline` sets the boxes one after another
+        -- down the column.
+        flush()
+        for _, inline in ipairs(block.content) do
+          if inline.t == "Span" then
+            local classes = { "vertext-inline" }
+            for _, class in ipairs(inline.classes) do table.insert(classes, class) end
+            table.insert(rendered, pandoc.Div(lay_out({ pandoc.Plain(inline.content) }),
+              pandoc.Attr(inline.identifier, classes, inline.attributes)))
+          end
+        end
+      else
+        if block.t == "Header" or block.t == "Div" then
+          -- Flush first so the anchor lands AFTER the strip carrying the text
+          -- before it, keeping the reading order Pandoc will walk.
+          --
+          -- Except the title alone: an anchor is not seen, so nothing has to
+          -- come between the title and the section after it, and the binary
+          -- sets a heading by the body it heads. Flushed alone, a title has no
+          -- body, and `2.3 構建系統——Cargo vs CMake / Bazel / Meson / Make`,
+          -- more Latin than Han, stood horizontal over a vertical page. So the
+          -- title waits and opens the first section's strip; that section's
+          -- anchor lands before the title, a column or two early. A block that
+          -- is seen still flushes the title alone before it.
+          if #pending > 0 then flush() end
+          emit_toc_headings({ block })
+        end
+        table.insert(pending, block)
+      end
+    end
+    flush()
+    local inner = rendered
+    rendered, pending = outer_rendered, outer_pending
+    return inner
+  end
+
+  rendered = lay_out(normalize_tags(doc.blocks))
 
   -- Only now, with a strip actually rendered, is it safe to make the page
   -- vertical. If the binary was missing every block passed through untouched,
