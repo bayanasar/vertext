@@ -287,7 +287,10 @@ check        "a numbered figure keeps its number" 'id="fig-a"'                  
 check_absent "a figure's text is not laid out"  '<span class="vertext-upright">單</span>' "$figsout"
 check        "a callout keeps its frame"        'callout-note'                  "$figsout"
 check        "a callout keeps its title"        'callout-title-container'       "$figsout"
-check        "a callout's text is in columns"   '<span class="vertext-upright">框</span>' "$figsout"
+# Only the callout's body, and a character only its text has: the page's
+# title has 框 too, and a title is laid out whatever becomes of the callout.
+sed -n '/callout-body/,/panel-tabset/p' "$figsout" > "$work/callout-body.html"
+check        "a callout's text is in columns"   '<span class="vertext-upright">註</span>' "$work/callout-body.html"
 check        "a tabset of prose keeps its tabs" 'nav-tabs'                      "$figsout"
 check        "a tab's text is in columns"       '<span class="vertext-upright">籤</span>' "$figsout"
 
