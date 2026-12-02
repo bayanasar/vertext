@@ -459,6 +459,24 @@ jobs:
           dart test
           dart run tool/parity.dart
 
+      # The wasm archive must not depend on where it is built. Its path rules
+      # are checked on made-up modules first. Then it is built again from a
+      # second checkout at /src (whose name occurs in the standard library's
+      # own paths) on a toolchain with rust-src (which names the standard
+      # library by its local copy), and must come out byte for byte the same.
+      # Last in the job, because rust-src stays installed for what follows.
+      - name: The browser archive is the same from any checkout and toolchain
+        if: ${{ !cancelled() }}
+        id: wasm-archive-paths
+        run: |
+          python3 tools/wasm-archive.py --self-test
+          rustup component add rust-src
+          git worktree add --detach /src HEAD
+          (cd /src && python3 tools/wasm-archive.py --out /tmp/wasm-archive-src)
+          sha256sum target/wasm-archive/*.zip /tmp/wasm-archive-src/*.zip
+          echo "note=$(sha256sum /tmp/wasm-archive-src/*.zip | cut -c1-12) from /src with rust-src" >> "$GITHUB_OUTPUT"
+          cmp target/wasm-archive/*.zip /tmp/wasm-archive-src/*.zip
+
       # A red run on this instance says "red" and nothing else: `actions/runs`,
       # `actions/jobs` and `actions/workflows` all 404 on Forgejo 11.0.16, and
       # `actions/tasks` carries status without log text. So locating a failure

@@ -1495,8 +1495,14 @@ nothing in the core may foreclose it.
   sha256 from `/build/vt` and `/src`, and the same after `rustup component
   add rust-src`. Before, the checkout at `/src` was refused, and with
   `rust-src` the archive went out carrying the sysroot path under
-  `/usr/local/rustup`, which no check looked for. Red with the `rust-src`
-  remap removed, naming the sysroot.
+  `/usr/local/rustup`, which no check looked for. The remaps go longest
+  prefix last, since rustc applies the last that matches: a cargo home
+  inside the checkout still becomes `/cargo`. `gate/wasm-archive-paths`,
+  last in the job, runs the path rules' `--self-test` (7 cases, each of four
+  broken rules turns it red), installs `rust-src`, builds again from a
+  worktree at `/src` and requires the same bytes. Run as written in the CI
+  image it is green, and red with the `rust-src` remap removed, naming the
+  sysroot.
 
 ## Not sealed
 

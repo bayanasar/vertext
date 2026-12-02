@@ -42,6 +42,7 @@ Usage
 -----
     python3 tools/wasm-archive.py              # writes target/wasm-archive/
     python3 tools/wasm-archive.py --out DIR
+    python3 tools/wasm-archive.py --self-test  # the path rules, no build
 """
 
 import argparse
@@ -89,31 +90,85 @@ def inside(prefix, names):
     return [f"{prefix}/{name}/".encode() for name in names]
 
 
-def build():
-    home = pathlib.Path.home()
-    cargo_home = pathlib.Path(os.environ.get("CARGO_HOME", home / ".cargo")).resolve()
-    sysroot, commit = rustc_facts()
-    rust_src = sysroot / "lib" / "rustlib" / "src" / "rust"
-    # Each prefix, what it becomes, and the entries a path under it starts with.
-    remaps = [(cargo_home, "/cargo", ["registry", "git"]),
-              (ROOT, "/vertext", [entry.name for entry in ROOT.iterdir()]),
-              (rust_src, f"/rustc/{commit}", ["library"])]
-    flags = [f"--remap-path-prefix={prefix}={to}" for prefix, to, _ in remaps]
-    env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
-    env.pop("RUSTFLAGS", None)
-    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "vertext-wasm",
-                    "--target", "wasm32-unknown-unknown", "--target-dir", str(TARGET)],
-                   cwd=ROOT, env=env, check=True)
-    # What must not survive: a path under any prefix just remapped (unless it
-    # was already what it is remapped to, as with a checkout at /vertext), the
-    # sysroot, and any home directory. A container may run with HOME=/, which
-    # would match every module.
-    paths = [p for prefix, to, names in remaps if str(prefix) != to
+def remaps(cargo_home, root, root_entries, rust_src, commit):
+    """(prefix, what it becomes, the entries a path under it starts with).
+
+    rustc applies the last `--remap-path-prefix` that matches a path, so the
+    longest prefix goes last: with `$CARGO_HOME` inside the checkout, a
+    dependency must still become `/cargo/...`, not `/vertext/.cargo/...`."""
+    found = [(pathlib.Path(cargo_home), "/cargo", ["registry", "git"]),
+             (pathlib.Path(root), "/vertext", list(root_entries)),
+             (pathlib.Path(rust_src), f"/rustc/{commit}", ["library"])]
+    return sorted(found, key=lambda remap: len(str(remap[0])))
+
+
+def forbidden_paths(remapped, sysroot, home):
+    """What must not survive in the module: a path under any prefix that was
+    remapped (unless it already was what it is remapped to, as with a checkout
+    at /vertext), the sysroot, and any home directory. A container may run
+    with HOME=/, which would match every module."""
+    paths = [p for prefix, to, names in remapped if str(prefix) != to
              for p in inside(prefix, names)]
     paths += inside(sysroot, ["lib"])
     if str(home) != "/":
         paths.append(f"{home}/".encode())
     return paths + [b"/home/", b"/Users/", b"/root/"]
+
+
+def leaks(module, forbidden):
+    return sorted({f.decode() for f in forbidden if f in module})
+
+
+def build():
+    home = pathlib.Path.home()
+    cargo_home = pathlib.Path(os.environ.get("CARGO_HOME", home / ".cargo")).resolve()
+    sysroot, commit = rustc_facts()
+    rust_src = sysroot / "lib" / "rustlib" / "src" / "rust"
+    remapped = remaps(cargo_home, ROOT, [entry.name for entry in ROOT.iterdir()],
+                      rust_src, commit)
+    flags = [f"--remap-path-prefix={prefix}={to}" for prefix, to, _ in remapped]
+    env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
+    env.pop("RUSTFLAGS", None)
+    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "vertext-wasm",
+                    "--target", "wasm32-unknown-unknown", "--target-dir", str(TARGET)],
+                   cwd=ROOT, env=env, check=True)
+    return forbidden_paths(remapped, sysroot, home)
+
+
+def self_test():
+    """The path rules on made-up modules, without a build. Each case is a
+    module's bytes and the leaks it must report."""
+    std = b"/rustc/abc/library/core/src/fmt.rs"
+    dep = b"/cargo/registry/src/index.crates.io-0/unicode-segmentation-1.0/src/lib.rs"
+    sysroot = "/opt/rust"
+    checkout_at_src = forbidden_paths(
+        remaps("/opt/cargo", "/src", ["crates", "tools"], f"{sysroot}/lib/rustlib/src/rust", "abc"),
+        sysroot, "/")
+    at_vertext = forbidden_paths(
+        remaps("/opt/cargo", "/vertext", ["crates"], f"{sysroot}/lib/rustlib/src/rust", "abc"),
+        sysroot, "/")
+    cases = [
+        ("a checkout at /src, clean module", checkout_at_src, std + dep, []),
+        ("a checkout at /src, its own path left", checkout_at_src,
+         std + b"/src/crates/vertext-core/src/lib.rs", ["/src/crates/"]),
+        ("rust-src left unremapped", checkout_at_src,
+         b"/opt/rust/lib/rustlib/src/rust/library/std/src/thread/local.rs",
+         ["/opt/rust/lib/", "/opt/rust/lib/rustlib/src/rust/library/"]),
+        ("cargo home left unremapped", checkout_at_src,
+         b"/opt/cargo/registry/src/x/lib.rs", ["/opt/cargo/registry/"]),
+        ("a checkout at /vertext is already remapped", at_vertext,
+         b"/vertext/crates/vertext-core/src/lib.rs", []),
+        ("a home directory", checkout_at_src, b"/home/someone/x.rs", ["/home/"]),
+    ]
+    failed = [f"{name}: got {got}, want {want}" for name, forbidden, module, want in cases
+              if (got := leaks(module, forbidden)) != want]
+    order = [to for _, to, _ in remaps("/w/.cargo", "/w", [], "/r/lib/rustlib/src/rust", "abc")]
+    if order.index("/cargo") < order.index("/vertext"):
+        failed.append(f"cargo home inside the checkout is remapped first: {order}")
+    for line in failed:
+        print(line)
+    print(f"{len(cases) + 1 - len(failed)} of {len(cases) + 1} path cases hold")
+    return 1 if failed else 0
 
 
 def handshake():
@@ -131,7 +186,11 @@ def handshake():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "target" / "wasm-archive"))
+    ap.add_argument("--self-test", action="store_true",
+                    help="check the path rules on made-up modules and exit")
     args = ap.parse_args()
+    if args.self_test:
+        return self_test()
 
     disagree = versions.check()
     if disagree:
@@ -145,7 +204,7 @@ def main():
 
     forbidden = build()
     module = MODULE.read_bytes()
-    leaked = sorted({f.decode() for f in forbidden if f in module})
+    leaked = leaks(module, forbidden)
     if leaked:
         sys.exit(f"{MODULE.name} still carries build-machine paths: {leaked}")
 
