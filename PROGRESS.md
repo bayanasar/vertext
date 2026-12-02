@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-02
 owner: maintainer
-stage: 0.5.0 tagged and on crates.io (#137); its GitHub release is pending (#140); main is 0.6.0-dev
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev
 <!-- /progress -->
 
 ## What this is
@@ -1478,13 +1478,13 @@ nothing in the core may foreclose it.
   2026-12-02 07:50 UTC. Each `.crate`, downloaded back, matches crates.io's
   checksum and names `0d8e29a` in its `.cargo_vcs_info.json`, and
   `cargo install vertext-cli --version 0.5.0 --locked` into an empty root
-  prints `vertext 0.5.0`.
+  prints `vertext 0.5.0`. The public mirror's `v0.5.0` release went up
+  2026-12-02 08:08 UTC and is Latest (#140). Both of its download URLs
+  answer 200 without a login, with the sha256s above, so the README's
+  `quarto add` command for 0.5.0 works and the documentation site can
+  take it.
 
 ## Not sealed
-
-- **0.5.0's GitHub release is not up yet** (#140). Until it is, the
-  README's `quarto add` URL for 0.5.0 answers 404 and the documentation
-  site cannot take 0.5.0; both archives and the release notes wait on #140.
 
 - **M24 is measured in Chrome only.** Boxes, the Latin gap, images,
   callouts and tabsets were run in Chrome 152; Firefox and Safari were not.
