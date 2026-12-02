@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-02
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev; M26 makes the wasm archive build the same on any machine (#131)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev; M26 makes the wasm archive build the same on any machine (#131); M27 sets each paragraph its own way (#119)
 <!-- /progress -->
 
 ## What this is
@@ -1503,6 +1503,23 @@ nothing in the core may foreclose it.
   worktree at `/src` and requires the same bytes. Run as written in the CI
   image it is green, and red with the `rust-src` remap removed, naming the
   sysroot.
+
+- **Each paragraph takes its own way** (#119). The filter joins the
+  paragraphs between two blocks of another kind with newlines, and the
+  binary set the whole run one way: a short Chinese paragraph beside a long
+  English one stood horizontal, and an English one between two Chinese ones
+  stood in columns, against the README's "each block decides". The binary
+  now decides each paragraph and cuts the segment only where neighbours
+  disagree, so a run that agrees renders as before. `filter-golden` holds
+  the three cases from the issue through pandoc, the real filter and the
+  binary; main's binary is red in all three. Over the documentation site's
+  45 Chinese pages and the example, in both document and page mode,
+  rendered with main's binary and this one under pandoc 3.10: 72 of 92
+  renders are byte for byte the same, and 10 pages change. Each change is a
+  Latin-majority paragraph now set apart: on 8 pages a paper's author and
+  arXiv line at the head of the page (no longer in a column, or no longer
+  pulling the Chinese line after it horizontal), on one an English prompt
+  template and quote, and on one a paragraph of build-target names.
 
 ## Not sealed
 

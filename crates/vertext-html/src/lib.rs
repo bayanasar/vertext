@@ -262,6 +262,7 @@ pub fn render_document(input: &str, options: RenderOptions) -> String {
         if !current.1.is_empty() || segments.is_empty() {
             segments.push(current);
         }
+        segments = split_paragraphs_by_way(segments);
     }
 
     let mut root_class = String::from("vertext");
@@ -366,6 +367,44 @@ pub fn render_document(input: &str, options: RenderOptions) -> String {
     }
     html.push_str("</div>\n");
     html
+}
+
+/// Cut a prose segment where its paragraphs disagree about which way to go.
+///
+/// The filter joins the paragraphs between two markers with newlines, so they
+/// arrive as one segment, and a segment is set one way. Each paragraph is
+/// decided on its own here, and a run of paragraphs that agree stays one
+/// segment, so a strip whose paragraphs all go the same way is rendered
+/// exactly as before. A blank line stays with the paragraph before it. Each
+/// piece but the last keeps the newline that ended it, as a segment closed by
+/// a marker does.
+fn split_paragraphs_by_way(segments: Vec<(Mode, String)>) -> Vec<(Mode, String)> {
+    let mut out = Vec::with_capacity(segments.len());
+    for (mode, text) in segments {
+        if mode != Mode::Prose {
+            out.push((mode, text));
+            continue;
+        }
+        let mut pieces: Vec<(Option<bool>, String)> = Vec::new();
+        for line in text.split_inclusive('\n') {
+            let paragraph = line.trim_end_matches(['\n', '\r']);
+            let way = (!paragraph.trim().is_empty()).then(|| prefers_horizontal(paragraph));
+            match pieces.last_mut() {
+                Some((last, piece)) if way.is_none() || *last == way || last.is_none() => {
+                    if last.is_none() {
+                        *last = way;
+                    }
+                    piece.push_str(line);
+                }
+                _ => pieces.push((way, line.to_owned())),
+            }
+        }
+        if pieces.is_empty() {
+            out.push((mode, text));
+        }
+        out.extend(pieces.into_iter().map(|(_, piece)| (mode, piece)));
+    }
+    out
 }
 
 /// Which way each segment is set; `None` for a blank one.
@@ -1395,5 +1434,39 @@ mod tests {
         let break_too = render_document("散文\r\n\r\n", RenderOptions::default());
         assert!(!terminator.contains(BLANK_COLUMN), "{terminator}");
         assert!(break_too.contains(BLANK_COLUMN), "{break_too}");
+    }
+
+    /// The bodies of the horizontal prose blocks, in order.
+    fn horizontal_prose(html: &str) -> Vec<&str> {
+        html.split("vertext-horizontal-prose\"")
+            .skip(1)
+            .map(|rest| {
+                let body = &rest[rest.find("<div>").expect("a horizontal block holds a div") + 5..];
+                &body[..body.find("</div>").expect("and closes it")]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_paragraph_takes_its_own_way() {
+        // The README says each block decides. Paragraphs between two markers
+        // arrive as one prose segment, joined by newlines, and were decided
+        // together: a short Chinese paragraph beside a long English one stood
+        // horizontal, and an English one between two Chinese ones stood in
+        // columns.
+        let chinese = "山川异域，风月同天。岂曰无衣，与子同裳。";
+        let english = "It is a truth universally acknowledged that a single man in possession of a good fortune must be in want of a wife.";
+        let short = "中文。";
+        for (input, want) in [
+            (format!("{chinese}\n{english}"), vec![english]),
+            (format!("{english}\n{short}"), vec![english]),
+            (format!("{chinese}\n{english}\n{chinese}"), vec![english]),
+        ] {
+            let html = render_document(&input, RenderOptions::default());
+            assert_eq!(horizontal_prose(&html), want, "{input}\n{html}");
+            let columns = html.matches("vertext-column vertext-column-prose").count();
+            let han = input.split('\n').filter(|p| !prefers_horizontal(p)).count();
+            assert!(columns >= han, "every Chinese paragraph is in a column: {html}");
+        }
     }
 }

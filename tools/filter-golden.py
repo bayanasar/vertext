@@ -567,6 +567,38 @@ def title_problems(pandoc):
     return fails
 
 
+# Each paragraph decides its own way. Paragraphs between two blocks of
+# another kind reach the binary as one prose segment, and were set one way
+# together: the Chinese paragraph beside a longer English one went
+# horizontal, and an English one between two Chinese ones went into columns.
+PARA_CHINESE = "山川异域，风月同天。岂曰无衣，与子同裳。"
+PARA_ENGLISH = ("It is a truth universally acknowledged that a single man in "
+                "possession of a good fortune must be in want of a wife.")
+PARAGRAPHS = [
+    ("Chinese, then English", [PARA_CHINESE, PARA_ENGLISH]),
+    ("English, then a short Chinese one", [PARA_ENGLISH, "中文。"]),
+    ("English between two Chinese", [PARA_CHINESE, PARA_ENGLISH, PARA_CHINESE]),
+]
+
+
+def paragraphs_problems(pandoc):
+    """Each English paragraph is a horizontal block of its own, and no Chinese
+    paragraph is in one."""
+    fails = []
+    for label, paragraphs in PARAGRAPHS:
+        document = "---\nvertext: true\n---\n\n" + "\n\n".join(paragraphs) + "\n"
+        html, stderr = render(pandoc, document)
+        if stderr.strip():
+            fails.append(f"paragraphs, {label}: the filter complained\n     {stderr.strip()[:200]}")
+            continue
+        bodies = [rest.split("<div>", 1)[1].split("</div>", 1)[0]
+                  for rest in html.split('vertext-horizontal-prose"')[1:]]
+        if bodies != [PARA_ENGLISH]:
+            fails.append(f"paragraphs, {label}: want the English paragraph alone horizontal, "
+                         f"found horizontal blocks {bodies}")
+    return fails
+
+
 # Footnotes in every place a column holds one: a paragraph, beside a formula,
 # inline, in a heading and in a list item. The heading's matters twice over: it
 # is also kept as a real Header in a hidden anchor, for the table of contents,
@@ -1079,6 +1111,7 @@ def main():
     fails += boxes_problems(args.pandoc)
     fails += figures_problems(args.pandoc)
     fails += title_problems(args.pandoc)
+    fails += paragraphs_problems(args.pandoc)
 
     fails += versions_agree()
 
@@ -1138,6 +1171,8 @@ def main():
           f"their text.")
     print(f"      a title with more Latin than Han over a Chinese section is a "
           f"column of that section's strip.")
+    print(f"      each of {len(PARAGRAPHS)} runs of Chinese and English paragraphs sets "
+          f"each paragraph its own way.")
     print(f"      and the handshake refuses {len(stubs)} binaries that do not "
           f"speak this filter's wire version, degrading horizontal rather than "
           f"rendering a mismatched pair.")
