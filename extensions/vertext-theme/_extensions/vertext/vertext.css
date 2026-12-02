@@ -412,6 +412,17 @@
      longer word sets the width itself, as it always did, and next to an
      upright mark, which already carries the pitch, this adds nothing. */
   min-inline-size: var(--vertext-line-pitch);
+  /* A word longer than the pitch used to set the line's width with nothing
+     beside it, so the gap an upright line keeps between its glyph and the
+     next line's was gone: two such words at the same height in neighbouring
+     lines touched, and `Ulaanbaatar` beside `Erdenet` read as one word (#136).
+     Half the gap on each side keeps it. A word no wider than one cell still
+     makes a line exactly one pitch wide; one between a cell and the pitch
+     (`Lua`, `CSS`, `API`) widens its line by up to the gap, which is the
+     price of two such words never touching. */
+  box-sizing: border-box;
+  padding-inline: calc((var(--vertext-line-pitch)
+                        - var(--vertext-cell) * var(--vertext-heading-scale, 1)) / 2);
 }
 .vertext-code .vertext-latin,
 .vertext-column-code .vertext-latin {

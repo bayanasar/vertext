@@ -105,6 +105,13 @@ document.fonts.ready.then(() => {
       const r = e.getBoundingClientRect();
       return [e.className, (r.left + r.right) / 2];
     }),
+    // Each Latin word of the first column: the box of its letters, without
+    // the padding that keeps a line's gap beside it.
+    latin: (columns[0] ? [...columns[0].querySelectorAll('.vertext-latin')] : []).map(e => {
+      const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+      return [r.left + parseFloat(cs.paddingLeft), r.right - parseFloat(cs.paddingRight),
+              r.top, r.bottom, r.right - r.left];
+    }),
     heights: columns.map(c => parseFloat(getComputedStyle(c).height)),
     centres,
     // Each column's slots, as text and the centre of their line.
@@ -539,6 +546,74 @@ def no_run_overruns(m, where):
     return fails
 
 
+def long_latin(n):
+    """Han, then words wider than a line's pitch, then Han: lines whose width
+    the words set, side by side, so words in neighbouring lines meet at the
+    same height."""
+    words = ("Ulaanbaatar Karakorum Erdenet Darkhan " * n).split()[:2 * n]
+    return "永" * n + " ".join(words) + "永" * (2 * n)
+
+
+def latin_keeps_the_gap(m, where):
+    """A word wider than the pitch sets its line's width, and keeps the gap an
+    upright line keeps beside its glyph: two such words at the same height in
+    neighbouring lines are at least that gap apart, not touching (#136)."""
+    cell = m["cell"]
+    gap = cell * m["lineGap"]
+    words = m["latin"]
+    wide = [w for w in words if w[1] - w[0] > cell * (1 + m["lineGap"])]
+    if len(wide) < 4:
+        return [f"{where}: {len(wide)} words wider than the pitch; the check needs four"]
+    closest, pairs = None, 0
+    for i, a in enumerate(words):
+        for b in words[i + 1:]:
+            if min(a[3], b[3]) - max(a[2], b[2]) <= 0:
+                continue
+            if abs((a[0] + a[1]) / 2 - (b[0] + b[1]) / 2) < cell / 4:
+                continue
+            pairs += 1
+            apart = max(a[0], b[0]) - min(a[1], b[1])
+            closest = apart if closest is None else min(closest, apart)
+    if pairs == 0:
+        return [f"{where}: no two words in neighbouring lines meet at the same height"]
+    if closest < gap - 0.5:
+        return [f"{where}: words in neighbouring lines {closest:.1f}px apart; "
+                f"the gap is {gap:.1f}px"]
+    m["gap"] = (m.get("gap", "") + f"{pairs} pairs of words side by side, "
+                f"at least {closest:.1f}px apart").strip()
+    return []
+
+
+def middling_latin(n):
+    """Han, then words wider than a cell but no wider than the pitch, the
+    technical words of a lesson page, then Han."""
+    words = ("Lua CSS API GPU OK Go " * n).split()[:2 * n]
+    return "永" * n + " ".join(words) + "永" * (2 * n)
+
+
+def latin_line_widths(m, where):
+    """A Latin word's box is the pitch or its letters and the gap, whichever
+    is wider (#136): a word no wider than a cell keeps its line one pitch
+    wide, and one between a cell and the pitch widens it by up to the gap."""
+    cell = m["cell"]
+    gap = cell * m["lineGap"]
+    pitch = cell + gap
+    words = m["latin"]
+    middling = [w for w in words if cell < w[1] - w[0] <= pitch]
+    if len(middling) < 4:
+        return [f"{where}: {len(middling)} words between a cell and the pitch; "
+                f"the check needs four"]
+    off = [w for w in words if abs(w[4] - max(pitch, w[1] - w[0] + gap)) > 0.5]
+    if off:
+        w = off[0]
+        return [f"{where}: a word {w[1] - w[0]:.1f}px wide sets a {w[4]:.1f}px box; "
+                f"want {max(pitch, w[1] - w[0] + gap):.1f}px"]
+    widest = max(w[4] for w in middling)
+    m["gap"] = (m.get("gap", "") + f"{len(middling)} words between a cell and the "
+                f"pitch, boxes up to {widest:.1f}px against a {pitch:.1f}px pitch").strip()
+    return []
+
+
 # Bichig alone, in its own progression: no upright mark on any line.
 BICHIG = "ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ " * 24
 
@@ -767,6 +842,8 @@ CASES = [
      ["Noto Sans SC", "Vertext Noto Sans Mongolian"], [line_pitch(["mongolian"])]),
     ("latin-lines", short_latin, {}, (900, 700), ["Noto Sans SC"],
      [line_pitch(["latin", "upright"])]),
+    ("long-latin", long_latin, {}, (900, 700), ["Noto Sans SC"], [latin_keeps_the_gap]),
+    ("middling-latin", middling_latin, {}, (900, 700), ["Noto Sans SC"], [latin_line_widths]),
     ("spaces-chinese", SPACED_CHINESE, {}, (900, 700), ["Noto Sans SC"],
      [no_line_begins_with_a_space(SPACED_CHINESE), not_justified]),
     ("spaces-bichig", SPACED_BICHIG, {"vertext-progression": "lr"}, (900, 700),
@@ -854,7 +931,9 @@ def main():
         return 1
     print("PASS: every column on a short window is a whole number of cells long, "
           "the lines of a paragraph sit within CLReq's usual gap, and one pitch "
-          "apart when they hold only Mongolian or only Latin, marks used "
+          "apart when they hold only Mongolian or only Latin, a word wider "
+          "than the pitch keeps the gap beside it, one between a cell and the "
+          "pitch widens its line by no more than the gap, marks used "
           "together share a cell, a number keeps its sign and unit, no "
           "closing mark starts a line or opening mark ends one, no run of "
           "one mark runs past a column's end, no line begins with a word space, "
