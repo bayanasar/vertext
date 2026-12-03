@@ -928,7 +928,8 @@ def main():
             key = (kind, window, tuple(sorted(meta.items())))
             if key not in measured:
                 probe = _ps.measure(browser, work, page(args.pandoc, work, f"{case}-probe",
-                                                        PROSE, meta, families[:1]), window)
+                                                        PROSE, meta, families[:1]), window,
+                                    kind)
                 measured[key] = probe and round(max(probe["heights"]) / probe["cell"])
             if not measured[key]:
                 fails.append(f"{name}: the probe page reported no column")
@@ -936,7 +937,7 @@ def main():
             cells = measured[key]
             text, checks = text(cells), [built_for(cells), *checks]
         m = _ps.measure(browser, work, page(args.pandoc, work, case, text, meta, body,
-                                            stylesheet), window)
+                                            stylesheet), window, kind)
         if m is None:
             fails.append(f"{name}: the page reported nothing within 120s")
             continue

@@ -109,21 +109,21 @@ def page(pandoc, progression, work):
             f'{body}</main>{MEASURE}</body>{tail}')
 
 
-def browser_command(browser, profile, window, url):
-    """The command that opens `url` headless in `browser` with a window of
-    `window` pixels. Firefox is told by its name. It ignores
-    `--window-size=W,H` and keeps a 1366x768 window, so it is given the
-    width and height as two flags of its own."""
-    if "firefox" in pathlib.Path(browser).name:
+def browser_command(kind, browser, profile, window, url):
+    """The command that opens `url` headless in `browser`, a "chrome" or a
+    "firefox" as `kind` says, with a window of `window` pixels. Firefox
+    ignores `--window-size=W,H` and keeps a 1366x768 window, so it is given
+    the width and height as two flags of its own."""
+    if kind == "firefox":
         return [str(browser), "--headless", "--no-remote", "--profile", profile,
                 "-width", str(window[0]), "-height", str(window[1]), url]
     return [str(browser), "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
             f"--window-size={window[0]},{window[1]}", f"--user-data-dir={profile}", url]
 
 
-def measure(browser, work, name, window=WINDOW):
-    """Open `name` from `work` in headless Chrome or Firefox and wait for
-    its POST."""
+def measure(browser, work, name, window=WINDOW, kind="chrome"):
+    """Open `name` from `work` in headless `browser`, a Chrome or a Firefox
+    as `kind` says, and wait for its POST."""
     reports = queue.Queue()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -141,7 +141,7 @@ def measure(browser, work, name, window=WINDOW):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile = tempfile.mkdtemp(prefix="vertext-progression-profile-")
     process = subprocess.Popen(
-        browser_command(browser, profile, window,
+        browser_command(kind, browser, profile, window,
                         f"http://127.0.0.1:{server.server_address[1]}/{name}"),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
