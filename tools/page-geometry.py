@@ -928,9 +928,9 @@ def boxes_keep_their_places(m, where):
         fails.append(f"{where}: no image in a sentence")
     tall = max(h for w, h in IMAGES.values())
     for (l, t, r, b), (cl, ct, cr, cb), natural in m["images"]:
-        if natural != tall or b - t >= natural:
+        if natural != tall or not cell <= b - t < natural:
             fails.append(f"{where}: the image in a sentence is {b - t:.0f}px of {natural}px "
-                         f"drawn, so it was not loaded or not capped")
+                         f"drawn, so it was not loaded, not capped or not drawn")
         if l < cl - 0.5 or r > cr + 0.5 or t < ct - 0.5 or b > cb + 0.5:
             fails.append(f"{where}: the image in a sentence, x={l:.0f}..{r:.0f} "
                          f"y={t:.0f}..{b:.0f}, leaves its column, x={cl:.0f}..{cr:.0f} "
@@ -938,9 +938,9 @@ def boxes_keep_their_places(m, where):
     if not m["figures"]:
         fails.append(f"{where}: no figure")
     for l, t, r, b, image, natural in m["figures"]:
-        if natural != tall or image >= natural:
+        if natural != tall or not cell <= image < natural:
             fails.append(f"{where}: the figure's image is {image:.0f}px of {natural}px drawn, "
-                         f"so it was not loaded or not capped")
+                         f"so it was not loaded, not capped or not drawn")
         if image > longest + 0.5:
             fails.append(f"{where}: the figure's image is {image:.0f}px deep, the longest "
                          f"column {longest:.0f}px")
