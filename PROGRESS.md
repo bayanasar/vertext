@@ -1,9 +1,9 @@
 # PROGRESS — vertext
 
 <!-- progress -->
-updated: 2026-12-02
+updated: 2026-12-03
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev; M26 makes the wasm archive build the same on any machine (#131); M27 sets each paragraph its own way (#119)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146)
 <!-- /progress -->
 
 ## What this is
@@ -1521,10 +1521,25 @@ nothing in the core may foreclose it.
   pulling the Chinese line after it horizontal), on one an English prompt
   template and quote, and on one a paragraph of build-target names.
 
+- **A word space is half a cell in Firefox too** (#145), **and the page's
+  geometry is measured there** (#146). In Firefox 140 every word space in a
+  prose column was 22.5px against an 18px cell: the space is upright text in
+  the shipped Mongolian face, and `word-spacing: -.5em` assumed an advance
+  of one em. Chrome takes it from the face's `vmtx` (18px); Firefox gives an
+  upright space the face's ascent and descent (31.5px). The word spacing now
+  takes back whatever the browser gives, `calc(.5em - 100%)`, after the old
+  length for a browser without a percentage: 9px in both. `page-geometry`
+  runs every case in Chrome and in Firefox, in CI with Debian's
+  `firefox-esr`; with the old stylesheet its Firefox space cases are red
+  and Chrome's green. Firefox ignores `--window-size=W,H` and kept a
+  1366x768 window, which `cell-advance` had run at all along; it now gets
+  `-width` and `-height`.
+
 ## Not sealed
 
-- **M24 is measured in Chrome only.** Boxes, the Latin gap, images,
-  callouts and tabsets were run in Chrome 152; Firefox and Safari were not.
+- **Most of M24 is measured in Chrome only.** Boxes, images, callouts and
+  tabsets were run in Chrome 152; Firefox and Safari were not. The Latin
+  gap runs in Firefox 140 too since #146.
   A callout's accent bar is Quarto's `border-left`, so on a vertical page it
   stands at the box's left, the end of its reading, not its start. Inline
   formatting is still flattened: a span inside running text (the crew
@@ -1618,10 +1633,17 @@ nothing in the core may foreclose it.
   or Hong Kong page needs a Taiwan face and its language declared, so CLReq
   2.1.2 is Partial.
 
-- **Justification is measured in Chrome only.** The gate sets a page as a
-  browser without `text-justify` would by taking the property out of the
-  stylesheet, but it is still Chrome's justification that runs. Missing: a
-  run in WebKit, which is Safari and every browser on iOS. Chromium 141
+- **Justification is measured in Chrome and Firefox, not in WebKit.** The
+  gate sets a page as a browser without `text-justify` would by taking the
+  property out of the stylesheet, but it is still Chrome's or Firefox's
+  justification that runs. Firefox's is off where a line's kept trailing
+  space hangs after boxes: a justified line of bichig ended up to 5.9px past
+  the column's end, one ending in a doubled space a space short, and
+  twenty-two 37.13px boxes with `pre-wrap` spaces in plain horizontal text
+  ran 2.27px past (0 with `white-space: normal`, which would join a doubled
+  space; 0 in Chrome either way). The gate holds Firefox's justified lines
+  to half a cell more than Chrome's. Missing: a run in WebKit, which is
+  Safari and every browser on iOS. Chromium 141
   without `text-justify` stretched only the spaces of a column of bichig
   alone (#108); a WebKit that stretched anything else there would justify
   such a column somewhere other than its spaces.
