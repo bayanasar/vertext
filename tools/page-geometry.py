@@ -691,9 +691,10 @@ def no_line_begins_with_a_space(text):
 
 
 # Firefox justifies a line whose preserved trailing space hangs after atomic
-# inlines a little wrong, ours or not: in Firefox 140 a justified line of
-# bichig ended up to 5.9px past an 18px-cell column's end, a line ending in a
-# doubled space 9px short of it, and one line's spaces were 12.5 to 13.8px.
+# inlines a little wrong, ours or not: a justified line of bichig ended up
+# to 5.9px past an 18px-cell column's end in Firefox 140 and 7.8px in Firefox
+# 153, a line ending in a doubled space 9px short of it, and one line's
+# spaces were 12.5 to 13.8px.
 # Twenty-two 37.13px boxes with `pre-wrap` spaces between them in a plain
 # horizontal paragraph ran 2.27px past its end, where `white-space: normal`
 # ran 0, and Chrome ran 0 either way. `normal` would join a doubled space, so

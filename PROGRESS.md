@@ -1526,14 +1526,19 @@ nothing in the core may foreclose it.
   prose column was 22.5px against an 18px cell: the space is upright text in
   the shipped Mongolian face, and `word-spacing: -.5em` assumed an advance
   of one em. Chrome takes it from the face's `vmtx` (18px); Firefox gives an
-  upright space the face's ascent and descent (31.5px). The word spacing now
-  takes back whatever the browser gives, `calc(.5em - 100%)`, after the old
-  length for a browser without a percentage: 9px in both. `page-geometry`
-  runs every case in Chrome and in Firefox, in CI with Debian's
-  `firefox-esr`; with the old stylesheet its Firefox space cases are red
-  and Chrome's green. Firefox ignores `--window-size=W,H` and kept a
-  1366x768 window, which `cell-advance` had run at all along; it now gets
-  `-width` and `-height`.
+  upright space the face's ascent and descent (31.5px). The space is now
+  turned as Latin is, so its advance is the face's horizontal one, .26em,
+  and `word-spacing: .24em` makes it half a cell: 9px in Chrome 152,
+  Firefox 140 and Firefox 153. `calc(.5em - 100%)`, tried first, gave 9px
+  in Firefox 140 and 22.5px in 153, which resolves the percentage against
+  18px. `page-geometry` runs every case in Chrome and in Firefox, in CI
+  with Debian's `firefox-esr`; with the old stylesheet its Firefox space
+  cases are red and Chrome's green. Firefox ignores `--window-size=W,H` and
+  kept a 1366x768 window, which `cell-advance` had run at all along; it now
+  gets `-width` and `-height`. The local default browser of the gates is
+  the newest Chrome under `~/.cache/puppeteer`, which here is
+  `chrome-headless-shell` 158, not the pinned Chrome 152: there the turned
+  space measured 9.33px, its advance taken as 5px.
 
 ## Not sealed
 
@@ -1638,7 +1643,8 @@ nothing in the core may foreclose it.
   property out of the stylesheet, but it is still Chrome's or Firefox's
   justification that runs. Firefox's is off where a line's kept trailing
   space hangs after boxes: a justified line of bichig ended up to 5.9px past
-  the column's end, one ending in a doubled space a space short, and
+  the column's end in Firefox 140 and 7.8px in 153, one ending in a doubled
+  space a space short, and
   twenty-two 37.13px boxes with `pre-wrap` spaces in plain horizontal text
   ran 2.27px past (0 with `white-space: normal`, which would join a doubled
   space; 0 in Chrome either way). The gate holds Firefox's justified lines
