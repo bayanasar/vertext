@@ -156,8 +156,9 @@ def measure(kind, browser, work, name):
                    "--disable-dev-shm-usage", "--hide-scrollbars",
                    f"--window-size={size}", f"--user-data-dir={profile}", url]
     else:
+        # Firefox ignores `--window-size=W,H`: its window stayed 1366x768.
         command = [str(browser), "--headless", "--no-remote", "--profile", profile,
-                   f"--window-size={size}", url]
+                   "-width", str(WINDOW[0]), "-height", str(WINDOW[1]), url]
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
     try:

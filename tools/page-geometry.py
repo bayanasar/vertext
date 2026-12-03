@@ -136,7 +136,9 @@ document.fonts.ready.then(() => {
     }),
     combined: [...document.querySelectorAll('.vertext-combine')]
       .map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }),
-    fonts: [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family),
+    // Firefox names a loaded family with its quotes, Chrome without.
+    fonts: [...document.fonts].filter(f => f.status === 'loaded')
+      .map(f => f.family.replace(/^"|"$/g, '')),
   };
   // The hidden copies of the headings, kept for the table of contents: the
   // size each heading is drawn at, how far the strips move when the copies
@@ -688,6 +690,19 @@ def no_line_begins_with_a_space(text):
     return check
 
 
+# Firefox justifies a line whose preserved trailing space hangs after atomic
+# inlines a little wrong, ours or not: in Firefox 140 a justified line of
+# bichig ended up to 5.9px past an 18px-cell column's end, a line ending in a
+# doubled space 9px short of it, and one line's spaces were 12.5 to 13.8px.
+# Twenty-two 37.13px boxes with `pre-wrap` spaces between them in a plain
+# horizontal paragraph ran 2.27px past its end, where `white-space: normal`
+# ran 0, and Chrome ran 0 either way. `normal` would join a doubled space, so
+# the spaces stay preserved. In Firefox a justified line's end and the spread
+# of its spaces are held to this many cells more than in Chrome; everything
+# else is checked as in Chrome.
+GECKO_JUSTIFY = 0.5
+
+
 def set_lines(m, where, justify):
     """Each column's lines, checked as justified where `justify(c)` says
     column `c` is, and as not justified elsewhere. Either way every line
@@ -700,8 +715,11 @@ def set_lines(m, where, justify):
     half a cell, whatever face the page sets it in. Where some column is
     justified, lines that all happened to fill it would prove nothing, so
     some spaces must have grown."""
-    fails, justified_lines, stretched, plain = [], 0, 0, 0
+    fails, justified_lines, stretched, plain, worst = [], 0, 0, 0, 0.0
     cell = m["cell"]
+    end_slack, spread = 0.5, 0.1
+    if m["browser"] == "firefox":
+        end_slack, spread = end_slack + cell * GECKO_JUSTIFY, spread + cell * GECKO_JUSTIFY
     for c, (spans, (top, bottom)) in enumerate(zip(m["spans"], m["ends"])):
         lines = lines_with_kinds(spans, cell)
         for i, line in enumerate(lines):
@@ -717,9 +735,10 @@ def set_lines(m, where, justify):
                     fails.append(f"{at}: `{text}` is {end - start:.1f}px, not one cell")
             if justify(c) and i < len(lines) - 1:
                 justified_lines += 1
-                if abs(words[-1][3] - bottom) > 0.5:
+                worst = max(worst, abs(words[-1][3] - bottom))
+                if abs(words[-1][3] - bottom) > end_slack:
                     fails.append(f"{at} ends {bottom - words[-1][3]:.1f}px from the column's end")
-                if spaces and max(spaces) - min(spaces) > 0.1:
+                if spaces and max(spaces) - min(spaces) > spread:
                     fails.append(f"{at}: its spaces are {widths}px")
                 if spaces and min(spaces) < cell / 2 - 0.1:
                     fails.append(f"{at}: a space is {min(spaces):.1f}px, under half a cell")
@@ -733,7 +752,8 @@ def set_lines(m, where, justify):
         fails.append(f"{where}: no line's spaces grew, so nothing was justified")
     if not fails:
         m["gap"] = (m.get("gap", "") + (f"; {justified_lines} lines justified at their "
-                    f"spaces, {stretched} of them stretched," if justified_lines else ";")
+                    f"spaces, {stretched} of them stretched, each ending within {worst:.1f}px "
+                    f"of its column's end," if justified_lines else ";")
                     + f" {plain} other spaces half a cell").strip("; ")
     return fails
 
@@ -874,11 +894,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pandoc", default="pandoc")
     ap.add_argument("--chrome")
+    ap.add_argument("--firefox", help="also run every case in this Firefox")
     ap.add_argument("--fonts", default=str(pathlib.Path.home() / ".cache" / "vertext-fonts"))
     args = ap.parse_args()
     if not BINARY.exists():
         sys.exit(f"no binary at {BINARY} -- cargo build --release -p vertext-cli")
-    chrome = _ps.find_chrome(args.chrome)
+    browsers = [("chrome", _ps.find_chrome(args.chrome))]
+    if args.firefox:
+        browsers.append(("firefox", pathlib.Path(args.firefox)))
     fonts = fetch_fonts(pathlib.Path(args.fonts))
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-geometry-"))
@@ -889,31 +912,35 @@ def main():
         FONTS_IN_WORK[family] = path
     fails, lines = [], []
     measured = {}
-    for name, text, meta, window, families, checks, *options in CASES:
+    for (kind, browser), (case, text, meta, window, families, checks, *options) in (
+            (b, c) for b in browsers for c in CASES):
+        # Chrome's cases keep their names; Firefox's are told apart.
+        name = case if kind == "chrome" else f"{kind}: {case}"
         options = options[0] if options else {}
         body = options.get("body", families[:1])
         stylesheet = STYLESHEET.name
         if "stylesheet" in options:
-            stylesheet = f"{name}.css"
+            stylesheet = f"{case}.css"
             (work / stylesheet).write_text(options["stylesheet"](
                 STYLESHEET.read_text(encoding="utf-8")), encoding="utf-8")
         if callable(text):
             # Measure the column this window and mode give, then build for it.
-            key = (window, tuple(sorted(meta.items())))
+            key = (kind, window, tuple(sorted(meta.items())))
             if key not in measured:
-                probe = _ps.measure(chrome, work, page(args.pandoc, work, f"{name}-probe",
-                                                       PROSE, meta, families[:1]), window)
+                probe = _ps.measure(browser, work, page(args.pandoc, work, f"{case}-probe",
+                                                        PROSE, meta, families[:1]), window)
                 measured[key] = probe and round(max(probe["heights"]) / probe["cell"])
             if not measured[key]:
                 fails.append(f"{name}: the probe page reported no column")
                 continue
             cells = measured[key]
             text, checks = text(cells), [built_for(cells), *checks]
-        m = _ps.measure(chrome, work, page(args.pandoc, work, name, text, meta, body,
-                                           stylesheet), window)
+        m = _ps.measure(browser, work, page(args.pandoc, work, case, text, meta, body,
+                                            stylesheet), window)
         if m is None:
             fails.append(f"{name}: the page reported nothing within 120s")
             continue
+        m["browser"] = kind
         missing = [f for f in families if f not in m["fonts"]]
         if missing:
             fails.append(f"{name}: {', '.join(missing)} did not load ({m['fonts']}), so "
@@ -929,7 +956,8 @@ def main():
         print("FAIL: " + line)
     if fails:
         return 1
-    print("PASS: every column on a short window is a whole number of cells long, "
+    print(f"PASS in {' and '.join(kind.capitalize() for kind, _ in browsers)}: "
+          "every column on a short window is a whole number of cells long, "
           "the lines of a paragraph sit within CLReq's usual gap, and one pitch "
           "apart when they hold only Mongolian or only Latin, a word wider "
           "than the pitch keeps the gap beside it, one between a cell and the "
@@ -942,6 +970,10 @@ def main():
           "only where the browser applies `text-justify`, and in both modes a "
           "heading is drawn once, its hidden copy takes no more than its empty "
           "line, and a link to it reaches its column")
+    if args.firefox:
+        print(f"      In Firefox a justified line's end and its spaces are held to "
+              f"{GECKO_JUSTIFY:g} cell: Gecko misplaces a line whose preserved trailing "
+              f"space hangs")
     for line in lines:
         print("      " + line)
     return 0

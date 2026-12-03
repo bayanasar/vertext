@@ -313,13 +313,29 @@ jobs:
           path: /opt/vertext-fonts
           key: noto-cjk-Sans2.004-sc-tc-cjksc-noto-sans-2026.10.01
 
+      # Firefox, for the page's geometry and for a mark's cell, which Chrome
+      # cannot fail. Debian's ESR from the image's own archive, so apt brings
+      # its libraries. It is not pinned: an ESR keeps its layout within a
+      # major version, and the log names the version that ran.
+      - name: Firefox
+        if: ${{ !cancelled() }}
+        id: firefox-setup
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq firefox-esr
+          firefox-esr --version
+
+      # Every case in Chrome and in Firefox: a space was 22.5px in Firefox,
+      # half a cell in Chrome, while this ran in Chrome alone.
       - name: The page keeps CLReq's geometry
         if: ${{ !cancelled() }}
         id: page-geometry
         run: |
           cargo build --release -p vertext-cli
           python3 tools/page-geometry.py --chrome /opt/chrome/chrome-linux64/chrome \
-            --fonts /opt/vertext-fonts
+            --firefox /usr/bin/firefox-esr --fonts /opt/vertext-fonts
 
       # The pause and stop marks never turn, and sit where the face puts them
       # for its region: the Mainland corner, the Taiwan and Hong Kong centre.
@@ -333,20 +349,6 @@ jobs:
         run: |
           python3 tools/punctuation-ink.py --chrome /opt/chrome/chrome-linux64/chrome \
             --fonts /opt/vertext-fonts
-
-      # Firefox, for the gate below, which Chrome cannot fail. Debian's ESR
-      # from the image's own archive, so apt brings its libraries. It is not
-      # pinned: an ESR keeps its layout within a major version, and the log
-      # names the version that ran.
-      - name: Firefox
-        if: ${{ !cancelled() }}
-        id: firefox-setup
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update -qq
-          apt-get install -y -qq firefox-esr
-          firefox-esr --version
 
       # Every bracket, quote and pause or stop mark takes one cell along the
       # column, also under `font-kerning: normal`, where Firefox applies the
