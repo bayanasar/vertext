@@ -71,7 +71,10 @@ PROSE = "山川异域，风月同天。寄诸佛子，共结来缘。" * 12
 
 MEASURE = """
 <script>
-document.fonts.ready.then(() => {
+// The faces, and every image decoded: an image not yet drawn is a box of
+// nothing, which fits any column.
+Promise.all([document.fonts.ready,
+             ...[...document.images].map(i => i.decode().catch(() => null))]).then(() => {
   const root = getComputedStyle(document.documentElement);
   const cell = parseFloat(root.getPropertyValue('--vertext-cell'));
   // The paragraphs' columns. Each page's title is its fixture's name, Latin,
@@ -155,12 +158,14 @@ document.fonts.ready.then(() => {
     images: [...document.querySelectorAll('.vertext-math img')].map(i => {
       const r = i.getBoundingClientRect();
       const c = i.closest('.vertext-column').getBoundingClientRect();
-      return [[r.left, r.top, r.right, r.bottom], [c.left, c.top, c.right, c.bottom]];
+      return [[r.left, r.top, r.right, r.bottom], [c.left, c.top, c.right, c.bottom],
+              i.naturalHeight];
     }),
     // Each figure set whole, and every column on the page, in order.
     figures: [...document.querySelectorAll('.vertext-raw figure')].map(f => {
       const r = f.getBoundingClientRect(), i = f.querySelector('img').getBoundingClientRect();
-      return [r.left, r.top, r.right, r.bottom, i.bottom - i.top];
+      return [r.left, r.top, r.right, r.bottom, i.bottom - i.top,
+              f.querySelector('img').naturalHeight];
     }),
     allColumns: [...document.querySelectorAll('.vertext-column')].map(c => {
       const r = c.getBoundingClientRect();
@@ -910,23 +915,32 @@ def boxes_keep_their_places(m, where):
             if slot is None or abs(slot - head) > 0.5:
                 fails.append(f"{where}: small box {i}, first in its row, begins its text "
                              f"at {slot}px, the columns at {head:.1f}px")
+        elif slot is None:
+            fails.append(f"{where}: small box {i} has no text in a column")
         else:
             followers += 1
-            gap = (slot if slot is not None else top) - m["inlines"][i - 1][1]
+            gap = slot - m["inlines"][i - 1][1]
             if not 0 <= gap < cell / 2:
                 fails.append(f"{where}: small box {i} begins its text {gap:.1f}px after the "
                              f"box before it, not within half a cell")
     longest = max(c[3] - c[1] for c in m["allColumns"])
     if not m["images"]:
         fails.append(f"{where}: no image in a sentence")
-    for (l, t, r, b), (cl, ct, cr, cb) in m["images"]:
+    tall = max(h for w, h in IMAGES.values())
+    for (l, t, r, b), (cl, ct, cr, cb), natural in m["images"]:
+        if natural != tall or b - t >= natural:
+            fails.append(f"{where}: the image in a sentence is {b - t:.0f}px of {natural}px "
+                         f"drawn, so it was not loaded or not capped")
         if l < cl - 0.5 or r > cr + 0.5 or t < ct - 0.5 or b > cb + 0.5:
             fails.append(f"{where}: the image in a sentence, x={l:.0f}..{r:.0f} "
                          f"y={t:.0f}..{b:.0f}, leaves its column, x={cl:.0f}..{cr:.0f} "
                          f"y={ct:.0f}..{cb:.0f}")
     if not m["figures"]:
         fails.append(f"{where}: no figure")
-    for l, t, r, b, image in m["figures"]:
+    for l, t, r, b, image, natural in m["figures"]:
+        if natural != tall or image >= natural:
+            fails.append(f"{where}: the figure's image is {image:.0f}px of {natural}px drawn, "
+                         f"so it was not loaded or not capped")
         if image > longest + 0.5:
             fails.append(f"{where}: the figure's image is {image:.0f}px deep, the longest "
                          f"column {longest:.0f}px")
