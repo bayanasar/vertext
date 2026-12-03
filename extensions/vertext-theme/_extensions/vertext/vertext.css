@@ -241,16 +241,22 @@
    space's advance is its face's: with a Latin face first in the body's
    stack, as Bootstrap and Quarto have it, the space measured 15px in Noto
    Sans and 12px in DejaVu Sans, where a CJK face made it 9px. So the space
-   is set in the face this stylesheet ships, whose vertical advance for
-   U+0020 is one em (18px measured), and the word spacing takes half of it
-   back. A page with a space then loads that face, Mongolian or not. At no
-   size the space needs no face, but it then has no box across the line:
-   the caret test could no longer click it. */
+   is set in the face this stylesheet ships, and the word spacing takes back
+   whatever advance the browser gives it, leaving half a cell. That advance
+   is not the face's alone: Chrome takes `vmtx`, one em (18px), and Firefox
+   gives an upright space the face's ascent and descent, 1.75em (31.5px), so
+   a fixed `-.5em` left the space 22.5px in Firefox. A percentage is of the
+   space's own advance in whichever browser draws it; the length before it
+   is for a browser that has no percentage. A page with a space then loads
+   that face, Mongolian or not. At no size the space needs no face, but it
+   then has no box across the line: the caret test could no longer click
+   it. */
 .vertext-column-prose .vertext-space {
   display: inline;
   white-space: pre-wrap;
   font-family: "Vertext Noto Sans Mongolian", "Noto Sans Mongolian";
   word-spacing: -.5em;
+  word-spacing: calc(.5em - 100%);
 }
 /* A Mongolian paragraph is justified top and bottom (MLReq 7.2): every line
    but the last ends at the column's end, and the spaces between its words
