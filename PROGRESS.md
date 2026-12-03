@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-03
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148)
 <!-- /progress -->
 
 ## What this is
@@ -1521,6 +1521,17 @@ nothing in the core may foreclose it.
   pulling the Chinese line after it horizontal), on one an English prompt
   template and quote, and on one a paragraph of build-target names.
 
+- **Boxes and images keep their places, in Chrome and Firefox** (#148).
+  What M24 measured by hand in Chrome is a `page-geometry` case:
+  a row of small boxes begins its text at the columns' head and each box
+  after the first begins its text within half a cell of the one before; an
+  image in a sentence stays inside its column, no longer than it; a figure
+  stands between the columns, overlapping none, no deeper than the longest.
+  Both images are 900px tall, so the caps have work to do. Each of five
+  broken rules turns it red in both browsers: the first box without the
+  strip's head space, the boxes after it with it, either image uncapped,
+  and the figure moved over the columns.
+
 - **A word space is half a cell in Firefox too** (#145), **and the page's
   geometry is measured there** (#146). In Firefox 140 every word space in a
   prose column was 22.5px against an 18px cell: the space is upright text in
@@ -1542,9 +1553,10 @@ nothing in the core may foreclose it.
 
 ## Not sealed
 
-- **Most of M24 is measured in Chrome only.** Boxes, images, callouts and
-  tabsets were run in Chrome 152; Firefox and Safari were not. The Latin
-  gap runs in Firefox 140 too since #146.
+- **Callouts and tabsets are measured by hand, in Chrome only.** They are
+  Quarto's nodes and need Quarto, which CI does not have; `test-extension.sh`
+  checks their HTML, not where a browser puts them. Safari was not run for
+  any of M24.
   A callout's accent bar is Quarto's `border-left`, so on a vertical page it
   stands at the box's left, the end of its reading, not its start. Inline
   formatting is still flattened: a span inside running text (the crew

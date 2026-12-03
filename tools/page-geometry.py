@@ -136,6 +136,36 @@ document.fonts.ready.then(() => {
     }),
     combined: [...document.querySelectorAll('.vertext-combine')]
       .map(e => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }),
+    // Each small box an author named (#135): its extent along the line,
+    // where its first slot begins, and whether a box comes just before it.
+    inlines: [...document.querySelectorAll('.vertext-inline')].map(e => {
+      const r = e.getBoundingClientRect();
+      const slot = e.querySelector('.vertext-column > *');
+      const prev = e.previousElementSibling;
+      return [r.top, r.bottom, slot ? slot.getBoundingClientRect().top : null,
+              !!(prev && prev.classList.contains('vertext-inline'))];
+    }),
+    // Where the page's columns begin their text: the first slot of the first
+    // column that is not inside a small box.
+    head: (() => {
+      const c = columns.find(c => !c.closest('.vertext-inline'));
+      return c ? c.firstElementChild.getBoundingClientRect().top : null;
+    })(),
+    // An image in a sentence and the column it stands in (#124).
+    images: [...document.querySelectorAll('.vertext-math img')].map(i => {
+      const r = i.getBoundingClientRect();
+      const c = i.closest('.vertext-column').getBoundingClientRect();
+      return [[r.left, r.top, r.right, r.bottom], [c.left, c.top, c.right, c.bottom]];
+    }),
+    // Each figure set whole, and every column on the page, in order.
+    figures: [...document.querySelectorAll('.vertext-raw figure')].map(f => {
+      const r = f.getBoundingClientRect(), i = f.querySelector('img').getBoundingClientRect();
+      return [r.left, r.top, r.right, r.bottom, i.bottom - i.top];
+    }),
+    allColumns: [...document.querySelectorAll('.vertext-column')].map(c => {
+      const r = c.getBoundingClientRect();
+      return [r.left, r.top, r.right, r.bottom];
+    }),
     // Firefox names a loaded family with its quotes, Chrome without.
     fonts: [...document.fonts].filter(f => f.status === 'loaded')
       .map(f => f.family.replace(/^"|"$/g, '')),
@@ -836,6 +866,82 @@ def heading_drawn_once(m, where):
     return fails
 
 
+# Boxes and images (#135, #124): a row of small boxes an author named, an
+# image in a sentence and a figure on its own. Both images are taller than
+# any column here, so that the rules that keep them to the column's length
+# have something to do.
+TALL_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">'
+            '<rect width="{w}" height="{h}" fill="#888"/></svg>')
+IMAGES = {"in-a-sentence.svg": (30, 900), "on-its-own.svg": (160, 900)}
+BOXED = f"""{PROSE}
+
+::: {{.crew-card}}
+<p class="desc">卡片裏的中文，寄诸佛子，共结来缘。</p>
+
+<div class="head"><span class="name">甲某</span> <span class="role">編輯</span></div>
+
+<div class="skills"><span>協調</span><span>治理</span><span>校對</span></div>
+:::
+
+句中有圖 ![小](in-a-sentence.svg) 在此，山川异域，风月同天。
+
+![單獨的圖](on-its-own.svg)
+
+{PROSE}
+"""
+
+
+def boxes_keep_their_places(m, where):
+    """A row of small boxes begins its text at the columns' head, and each
+    box after the first begins its text closer than a space to the end of
+    the one before it: the first keeps
+    the space a strip keeps before its first character, the ones after it do
+    not. An image in a sentence stays inside its column, no longer than the
+    column is; a figure stands between the columns, overlapping none, no
+    deeper than the longest column."""
+    fails, cell = [], m["cell"]
+    head = m["head"]
+    rows = followers = 0
+    if not m["inlines"]:
+        return [f"{where}: no small box on the page"]
+    for i, (top, bottom, slot, after_box) in enumerate(m["inlines"]):
+        if not after_box:
+            rows += 1
+            if slot is None or abs(slot - head) > 0.5:
+                fails.append(f"{where}: small box {i}, first in its row, begins its text "
+                             f"at {slot}px, the columns at {head:.1f}px")
+        else:
+            followers += 1
+            gap = (slot if slot is not None else top) - m["inlines"][i - 1][1]
+            if not 0 <= gap < cell / 2:
+                fails.append(f"{where}: small box {i} begins its text {gap:.1f}px after the "
+                             f"box before it, not within half a cell")
+    longest = max(c[3] - c[1] for c in m["allColumns"])
+    if not m["images"]:
+        fails.append(f"{where}: no image in a sentence")
+    for (l, t, r, b), (cl, ct, cr, cb) in m["images"]:
+        if l < cl - 0.5 or r > cr + 0.5 or t < ct - 0.5 or b > cb + 0.5:
+            fails.append(f"{where}: the image in a sentence, x={l:.0f}..{r:.0f} "
+                         f"y={t:.0f}..{b:.0f}, leaves its column, x={cl:.0f}..{cr:.0f} "
+                         f"y={ct:.0f}..{cb:.0f}")
+    if not m["figures"]:
+        fails.append(f"{where}: no figure")
+    for l, t, r, b, image in m["figures"]:
+        if image > longest + 0.5:
+            fails.append(f"{where}: the figure's image is {image:.0f}px deep, the longest "
+                         f"column {longest:.0f}px")
+        for cl, ct, cr, cb in m["allColumns"]:
+            if min(r, cr) - max(l, cl) > 0.5 and min(b, cb) - max(t, ct) > 0.5:
+                fails.append(f"{where}: the figure, x={l:.0f}..{r:.0f}, overlaps a column "
+                             f"at x={cl:.0f}..{cr:.0f}")
+                break
+    if not fails:
+        m["gap"] = (f"{rows} rows of small boxes from the columns' head, {followers} boxes "
+                    f"following on; an image in a sentence inside its column; a figure "
+                    f"between the columns, no deeper than {longest:.0f}px")
+    return fails
+
+
 # A body that sets Latin first: a space is then the Latin face's, which has
 # no vertical metrics, unless the stylesheet sizes the space itself.
 LATIN_FIRST = {"body": ["Noto Sans", "Noto Sans SC"]}
@@ -853,6 +959,7 @@ CASES = [
     ("headings-page", HEADED, {"vertext-page": "true"}, (900, 500), ["Noto Sans SC"],
      [heading_drawn_once]),
     ("marks-together", TOGETHER, {}, (900, 700), ["Noto Sans SC"], [marks_together]),
+    ("boxes-and-images", BOXED, {}, (900, 700), ["Noto Sans SC"], [boxes_keep_their_places]),
     ("number-affixes", affixes, {}, (900, 700), ["Noto Sans SC"], [numbers_keep_affixes]),
     ("line-start", line_start, {}, (900, 700), ["Noto Sans SC"], [no_mark_starts_a_line]),
     ("line-end", line_end, {}, (900, 700), ["Noto Sans SC"], [no_mark_ends_a_line]),
@@ -911,6 +1018,8 @@ def main():
     for family, path in fonts.items():
         shutil.copy(path, work / path.name)
         FONTS_IN_WORK[family] = path
+    for image, (w, h) in IMAGES.items():
+        (work / image).write_text(TALL_SVG.format(w=w, h=h), encoding="utf-8")
     fails, lines = [], []
     measured = {}
     for (kind, browser), (case, text, meta, window, families, checks, *options) in (
@@ -971,7 +1080,9 @@ def main():
           "Mongolian paragraph is justified at its spaces, one with Han in it "
           "only where the browser applies `text-justify`, and in both modes a "
           "heading is drawn once, its hidden copy takes no more than its empty "
-          "line, and a link to it reaches its column")
+          "line, and a link to it reaches its column; a row of small boxes "
+          "begins at the columns' head and follows on, an image in a sentence "
+          "stays in its column and a figure between the columns")
     if args.firefox:
         print(f"      In Firefox a justified line's end and its spaces are held to "
               f"{GECKO_JUSTIFY:g} cell: Gecko misplaces a line whose preserved trailing "
