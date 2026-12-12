@@ -492,7 +492,13 @@ BOX_CLOSING = ["sayin，", "sayin。", "sayin）", "sayin！？", "50%。", "202
                "sayin」。", "sayin）。", "50%）」", "ᠮᠣᠩᠭᠣᠯ》，", "sayin”。", "2000～」",
                # A closing mark and then a connector, which the browser would
                # let begin a line after the closing mark: both hold.
-               "（1990）～", "sayin」·", "sayin。／", "ᠮᠣᠩᠭᠣᠯ》—"]
+               "（1990）～", "sayin」·", "sayin。／", "ᠮᠣᠩᠭᠣᠯ》—",
+               # A pair set in one cell is a box to the browser, which would
+               # begin a line with it after a held group (#153).
+               "sayin」！？", "（1990）？！", "好～！？", "好·！！", "sayin～！？", "ᠮᠣᠩᠭᠣᠯ》？？",
+               "sayin」～！？", "sayin！？！？", "sayin」！？～", "（1990）？！～",
+               # A pair after an unheld mark or after Han: the browser keeps it.
+               "sayin」。！？", "（sayin）」！？", "好！？", "好」！？", "好。！！"]
 # Two opening marks before a box: only the second holds to it.
 BOX_OPENING = ["（sayin）", "「50%」", "《ᠮᠣᠩᠭᠣᠯ》", "「（sayin）」", "《「ᠮᠣᠩᠭᠣᠯ」》",
                "「“sayin”」"]
@@ -598,7 +604,7 @@ def no_run_overruns(m, where):
 
 # A run of one closing or stop mark, twice as long as the column, after Han
 # and after a box. The browser breaks before none of these marks (UAX #14
-# LB13, LB16: no break before a closing punctuation or stop), so after Han
+# LB13: no break before a closing punctuation or stop), so after Han
 # the run runs past the column's end in Chrome and Firefox alike, and holding
 # it to a box cannot bound it. What the renderer owes is that the box adds no
 # more than its own length to how far the run reaches. `！` is left out:

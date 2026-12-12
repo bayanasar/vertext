@@ -389,11 +389,12 @@
    in this span, and likewise a Han character and the connector mark,
    interpunct or solidus after it (`永～`, `夫·`), which the browser would
    let begin a line. Between two marks the browser's own rules hold, but
-   for a connector after the box's closing mark, which is held too, so a
-   group is never longer than a box and three marks. One longer than the
-   column still runs past the column's end, where a box alone would overrun
-   by less: `《ᠮᠣᠩᠭᠣᠯᠪᠢᠴᠢᠭ》` in a column of three cells. It stays on its own
-   line and the page does not scroll for it, so that is accepted. */
+   for a connector and a pair set in one cell (`！？`) after the group, one
+   of each, which are held too, so a group is never longer than a box and
+   four marks. One longer than the column still runs past the column's end,
+   where a box alone would overrun by less: `《ᠮᠣᠩᠭᠣᠯᠪᠢᠴᠢᠭ》` in a column of
+   three cells. It stays on its own line and the page does not scroll for
+   it, so that is accepted. */
 .vertext-nobreak {
   white-space: nowrap;
 }

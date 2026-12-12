@@ -649,11 +649,12 @@ fn is_curly_quote(text: &str) -> bool {
 /// and a line may break on either side of a box wherever it falls: the
 /// browser's line-start and line-end rules (CLReq 6.1.1) look at the
 /// characters beside a mark, and a box is not one. So in prose (`keep_edges`)
-/// a box goes into one `vertext-nobreak` span with the marks right after it
-/// that may not begin a line and the opening marks right before it, and that
-/// span does not wrap. Connector marks, interpuncts and solidi may not begin
-/// a line either, and the browser lets most of them even beside Han, so the
-/// slot one follows is held to it the same way (`joins`). Only the breaks
+/// a box goes into one `vertext-nobreak` span with the opening mark right
+/// before it and the mark right after it that may not begin a line, and that
+/// span does not wrap (`keep_together` says what else it takes). Connector
+/// marks, interpuncts and solidi may not begin a line either, and the browser
+/// lets most of them even beside Han, so the slot one follows is held to it
+/// the same way (`joins`). Only the breaks
 /// change: the slots, their order and their text are what they were, and a
 /// slot span's parent is its column or such a span. In code no line edge is
 /// kept, as the marks there are code.
@@ -682,16 +683,19 @@ fn render_slots(html: &mut String, slots: &[Slot], keep_edges: bool) {
 
 /// The slots from `i` on that must share a line: `i..i + 1` unless the slot
 /// at `i` is a box, or an opening mark right before one; then that mark, the
-/// box, and the first mark after it that may not begin a line, and a
-/// connector mark, interpunct or solidus after that. Or unless the
+/// box, and the first mark after it that may not begin a line. Or unless the
 /// slot after `i` is a connector mark, an interpunct or a solidus: the browser
-/// lets those begin a line beside Han too, so the slot at `i` holds it.
+/// lets those begin a line beside Han too, so the slot at `i` holds it. Either
+/// group then takes a connector and a pair set in one cell after it, one of
+/// each, in either order.
 ///
-/// One mark on each side is all a box needs, but for a connector. The browser
+/// One mark on each side is all a box needs, but for those two. The browser
 /// keeps a mark from the box beside it only because a box is not a character,
 /// and between two marks its own rules hold (UAX #14 LB13, LB14: no break
-/// before a closing mark or a stop, none after an opening mark), which do not
-/// reach the connectors `joins` lists. Holding every mark of a run
+/// before a closing mark or a stop, none after an opening mark). They do not
+/// reach the connectors `joins` lists, and a pair such as `！？` is set in
+/// one cell with `text-combine-upright`, which Chrome 152 breaks before as
+/// before a box where a group ends. Holding every mark of a run
 /// would also take the run out of the browser's reach where the page lets it
 /// break an overlong word (`overflow-wrap`), as pandoc's page does: after
 /// Han such a run breaks, held after a box it ran past the column's end.
@@ -718,9 +722,20 @@ fn keep_together(slots: &[Slot], i: usize) -> (usize, usize) {
     if end < slots.len() && may_not_start_a_line(slots, end) {
         end += 1;
     }
-    // A connector after that mark: the browser would let it begin a line
-    // even after a closing mark (`（1990）～`).
-    if end < slots.len() && joins(slots, end) {
+    // Then a connector, which the browser would let begin a line even after
+    // a closing mark (`（1990）～`), and a pair set in one cell (`！？`),
+    // which Chrome breaks before where a group ends: one of each, in either
+    // order. Of a longer run of them the rest is the browser's, as of a run
+    // of one connector (`joins`).
+    let (mut connector, mut pair) = (false, false);
+    while end < slots.len() {
+        if !connector && joins(slots, end) {
+            connector = true;
+        } else if !pair && matches!(slots[end], Slot::Combined(_)) {
+            pair = true;
+        } else {
+            break;
+        }
         end += 1;
     }
     (i, end)
@@ -1187,6 +1202,16 @@ mod tests {
         assert_eq!(groups("永（1990）～（2000）永"), ["（1990）～", "（2000）"]);
         assert_eq!(groups("永「sayin」·永"), ["「sayin」·"]);
         assert_eq!(groups("永sayin。～·～永"), ["sayin。～"]);
+        // A pair set in one cell after the group is held too, as the browser
+        // would begin a line with it there; one pair, not a run of them.
+        assert_eq!(groups("永sayin」！？永"), ["sayin」！？"]);
+        assert_eq!(groups("永sayin」～！？永"), ["sayin」～！？"]);
+        assert_eq!(groups("永好～！？永"), ["好～！？"]);
+        assert_eq!(groups("永sayin！？！？！？永"), ["sayin！？！？"]);
+        // A connector and a pair, one of each, in either order.
+        assert_eq!(groups("永sayin」！？～永"), ["sayin」！？～"]);
+        assert_eq!(groups("永好·！？～永"), ["好·！？～"]);
+        assert_eq!(groups("永sayin」！？～！？～永"), ["sayin」！？～", "！？～"]);
         // A table cell is not prose, and keeps nothing together.
         let table = render_document("\u{E008}名\u{E009}sayin，\u{E001}", RenderOptions::default());
         assert!(table.contains(&slot("latin", "sayin")), "{table}");

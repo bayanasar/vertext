@@ -1551,7 +1551,7 @@ nothing in the core may foreclose it.
   `chrome-headless-shell` 158, not the pinned Chrome 152: there the turned
   space measured 9.33px, its advance taken as 5px.
 
-- **No group of marks held to a slot is longer than a box and three marks**
+- **No group of marks held to a slot is longer than a box and four marks**
   (#150). Two kinds of group had no bound. A run of two connector marks,
   interpuncts or solidi in turn was held whole, as only a run of one mark
   repeated was let go (#100): twice a 20-cell column of `～·`, `-/` or
@@ -1565,15 +1565,24 @@ nothing in the core may foreclose it.
   pandoc's does with `overflow-wrap: break-word`; there it ran 0 after Han,
   and held after a box 374px in Chrome 152 and 446px in Firefox 140. A box
   now holds one mark on each side, since the browser keeps the second mark
-  beside the first itself, and a connector after the closing mark, which
-  the browser would let begin a line there (`（1990）～`). `page-geometry` checks both runs in both
+  beside the first itself; and a connector after the closing mark, which
+  the browser would let begin a line there (`（1990）～`), and a pair set in
+  one cell after the group (`sayin」！？`, `好～！？`), which Chrome 152
+  breaks before as before a box (#153, found in review): one connector and
+  one pair, in either order. Of a longer run of them the rest is the
+  browser's, as of a run of one connector, and a later one may begin a
+  line in Chrome 152. `page-geometry` checks both runs in both
   browsers, with and without `overflow-wrap`: after a box no further past
   the end than after Han, by more than the box. Probes of two marks on a
-  side (`sayin」。`, `「（sayin）」`) and of a closing mark and a connector
-  (`（1990）～`) join the line-edge probes, 47 at 346 placements, all
-  holding. In Chrome 152, with the marks made `inline-block` the second
-  mark begins or ends a line in each, and with only the closing mark held
-  the connector began a line. With the old renderer the runs in
+  side (`sayin」。`, `「（sayin）」`), of a closing mark and a connector
+  (`（1990）～`), of a pair after a group (`sayin」！？`, `sayin」！？～`) and
+  of a pair beside Han or an unheld mark (`好」！？`, `sayin」。！？`) join
+  the line-edge probes, 62 at 466 placements, all holding. In Chrome 152, with
+  the marks made `inline-block` the second mark begins or ends a line in
+  each, with only the closing mark held the connector began a line, and
+  with the pair left out of the group the pair began one; Firefox 140 kept
+  the pair either way. With the group stopping at the pair, a connector
+  after it began a line in both browsers. With the old renderer the runs in
   turn are red, and the closing runs on pandoc's page; with a box made to
   hold the Han after its run, the closing runs are red with and without
   `overflow-wrap`.
