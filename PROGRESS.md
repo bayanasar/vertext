@@ -1659,8 +1659,10 @@ nothing in the core may foreclose it.
   space a space short, and
   twenty-two 37.13px boxes with `pre-wrap` spaces in plain horizontal text
   ran 2.27px past (0 with `white-space: normal`, which would join a doubled
-  space; 0 in Chrome either way). The gate holds Firefox's justified lines
-  to half a cell more than Chrome's. Missing: a run in WebKit, which is
+  space; 0 in Chrome either way). The other spaces of the line short by a
+  space differ by up to 1.2px in Firefox 140 and 0.3px in 153. The gate holds
+  a justified line's end in Firefox to half a cell more than in Chrome, its
+  spaces to a tenth of a cell more. Missing: a run in WebKit, which is
   Safari and every browser on iOS. Chromium 141
   without `text-justify` stretched only the spaces of a column of bichig
   alone (#108); a WebKit that stretched anything else there would justify

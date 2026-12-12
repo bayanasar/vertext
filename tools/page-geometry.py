@@ -728,15 +728,19 @@ def no_line_begins_with_a_space(text):
 # Firefox justifies a line whose preserved trailing space hangs after atomic
 # inlines a little wrong, ours or not: a justified line of bichig ended up
 # to 5.9px past an 18px-cell column's end in Firefox 140 and 7.8px in Firefox
-# 153, a line ending in a doubled space 9px short of it, and one line's
-# spaces were 12.5 to 13.8px.
+# 153, and a line ending in a doubled space 9px short of it.
 # Twenty-two 37.13px boxes with `pre-wrap` spaces between them in a plain
 # horizontal paragraph ran 2.27px past its end, where `white-space: normal`
 # ran 0, and Chrome ran 0 either way. `normal` would join a doubled space, so
-# the spaces stay preserved. In Firefox a justified line's end and the spread
-# of its spaces are held to this many cells more than in Chrome; everything
-# else is checked as in Chrome.
-GECKO_JUSTIFY = 0.5
+# the spaces stay preserved. In Firefox a justified line's end is held to
+# this many cells more than in Chrome; everything else is checked as in Chrome.
+GECKO_LINE_END = 0.5
+# Where a justified line ends in a doubled space, Firefox makes its other
+# spaces differ by up to 1.2px in Firefox 140 and 0.3px in Firefox 153; Chrome
+# makes them one width. In Firefox they are held to this many cells more than
+# in Chrome, not to the line end's half a cell, which let one space be 9px
+# wider than another.
+GECKO_SPACES = 0.1
 
 
 def set_lines(m, where, justify):
@@ -751,11 +755,11 @@ def set_lines(m, where, justify):
     half a cell, whatever face the page sets it in. Where some column is
     justified, lines that all happened to fill it would prove nothing, so
     some spaces must have grown."""
-    fails, justified_lines, stretched, plain, worst = [], 0, 0, 0, 0.0
+    fails, justified_lines, stretched, plain, worst, uneven = [], 0, 0, 0, 0.0, 0.0
     cell = m["cell"]
     end_slack, spread = 0.5, 0.1
     if m["browser"] == "firefox":
-        end_slack, spread = end_slack + cell * GECKO_JUSTIFY, spread + cell * GECKO_JUSTIFY
+        end_slack, spread = end_slack + cell * GECKO_LINE_END, spread + cell * GECKO_SPACES
     for c, (spans, (top, bottom)) in enumerate(zip(m["spans"], m["ends"])):
         lines = lines_with_kinds(spans, cell)
         for i, line in enumerate(lines):
@@ -774,6 +778,7 @@ def set_lines(m, where, justify):
                 worst = max(worst, abs(words[-1][3] - bottom))
                 if abs(words[-1][3] - bottom) > end_slack:
                     fails.append(f"{at} ends {bottom - words[-1][3]:.1f}px from the column's end")
+                uneven = max(uneven, max(spaces) - min(spaces) if spaces else 0.0)
                 if spaces and max(spaces) - min(spaces) > spread:
                     fails.append(f"{at}: its spaces are {widths}px")
                 if spaces and min(spaces) < cell / 2 - 0.1:
@@ -789,7 +794,7 @@ def set_lines(m, where, justify):
     if not fails:
         m["gap"] = (m.get("gap", "") + (f"; {justified_lines} lines justified at their "
                     f"spaces, {stretched} of them stretched, each ending within {worst:.1f}px "
-                    f"of its column's end," if justified_lines else ";")
+                    f"of its column's end, its spaces within {uneven:.1f}px of each other," if justified_lines else ";")
                     + f" {plain} other spaces half a cell").strip("; ")
     return fails
 
@@ -1098,9 +1103,9 @@ def main():
           "begins at the columns' head and follows on, an image in a sentence "
           "stays in its column and a figure between the columns")
     if args.firefox:
-        print(f"      In Firefox a justified line's end and its spaces are held to "
-              f"{GECKO_JUSTIFY:g} cell: Gecko misplaces a line whose preserved trailing "
-              f"space hangs")
+        print(f"      In Firefox a justified line's end is held to {GECKO_LINE_END:g} cell "
+              f"more, its spaces to {GECKO_SPACES:g} cell more: Gecko misplaces a line "
+              f"whose preserved trailing space hangs")
     for line in lines:
         print("      " + line)
     return 0
