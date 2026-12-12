@@ -385,13 +385,15 @@
    line, but a Latin word, a number or a Mongolian run beside them is a box,
    and a line may break on either side of a box: `sayin，` could put the comma
    at the top of a line and `（sayin）` leave the bracket at the foot of one.
-   The renderer puts the box and the marks that hold to it in this span, and
-   likewise a Han character and the connector mark, interpunct or solidus
-   after it (`永～`, `夫·`), which the browser would let begin a line.
-   A group longer than the column then runs past the column's end, where a
-   box alone would overrun by less: `《ᠮᠣᠩᠭᠣᠯᠪᠢᠴᠢᠭ》。` in a column of three
-   cells. It stays on its own line and the page does not scroll for it, so
-   that is accepted. */
+   The renderer puts the box and the one mark on each side that holds to it
+   in this span, and likewise a Han character and the connector mark,
+   interpunct or solidus after it (`永～`, `夫·`), which the browser would
+   let begin a line. Between two marks the browser's own rules hold, but
+   for a connector after the box's closing mark, which is held too, so a
+   group is never longer than a box and three marks. One longer than the
+   column still runs past the column's end, where a box alone would overrun
+   by less: `《ᠮᠣᠩᠭᠣᠯᠪᠢᠴᠢᠭ》` in a column of three cells. It stays on its own
+   line and the page does not scroll for it, so that is accepted. */
 .vertext-nobreak {
   white-space: nowrap;
 }

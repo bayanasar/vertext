@@ -1,9 +1,9 @@
 # PROGRESS — vertext
 
 <!-- progress -->
-updated: 2026-12-03
+updated: 2026-12-12
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150)
 <!-- /progress -->
 
 ## What this is
@@ -1551,6 +1551,33 @@ nothing in the core may foreclose it.
   `chrome-headless-shell` 158, not the pinned Chrome 152: there the turned
   space measured 9.33px, its advance taken as 5px.
 
+- **No group of marks held to a slot is longer than a box and three marks**
+  (#150). Two kinds of group had no bound. A run of two connector marks,
+  interpuncts or solidi in turn was held whole, as only a run of one mark
+  repeated was let go (#100): twice a 20-cell column of `～·`, `-/` or
+  `・／` between Han ran 378px past its end in Chrome 152, `—·` 340px. Now a
+  connector joins only where the slot before it is not one, and none runs
+  past. And a box held every closing mark after it and every opening mark
+  before it. The browser breaks before no closing mark or stop and after no
+  opening mark (UAX #14 LB13, LB14), so a run of one twice the column's
+  length runs past its end after Han too: 378px in Chrome 152, 446px in
+  Firefox 140. Only a page that breaks an overlong word breaks it, as
+  pandoc's does with `overflow-wrap: break-word`; there it ran 0 after Han,
+  and held after a box 374px in Chrome 152 and 446px in Firefox 140. A box
+  now holds one mark on each side, since the browser keeps the second mark
+  beside the first itself, and a connector after the closing mark, which
+  the browser would let begin a line there (`（1990）～`). `page-geometry` checks both runs in both
+  browsers, with and without `overflow-wrap`: after a box no further past
+  the end than after Han, by more than the box. Probes of two marks on a
+  side (`sayin」。`, `「（sayin）」`) and of a closing mark and a connector
+  (`（1990）～`) join the line-edge probes, 47 at 346 placements, all
+  holding. In Chrome 152, with the marks made `inline-block` the second
+  mark begins or ends a line in each, and with only the closing mark held
+  the connector began a line. With the old renderer the runs in
+  turn are red, and the closing runs on pandoc's page; with a box made to
+  hold the Han after its run, the closing runs are red with and without
+  `overflow-wrap`.
+
 ## Not sealed
 
 - **Callouts and tabsets are measured by hand, in Chrome only.** They are
@@ -1563,22 +1590,6 @@ nothing in the core may foreclose it.
   page's `所司` label), emphasis and links lose their markup. The docs
   site's crew cards need their stylesheet in logical properties to look
   right vertically; that change is the site's, after it takes 0.5.0.
-
-- **Two kinds of group still have no bound.** Only a mark that repeats the
-  one before it is let go (#100), so a run of two marks in turn is still one
-  span as long as the author made it: `～·` thirty times between Han ran 594px
-  past a 28-cell column at `1d060c2`. And the loop at the end of
-  `keep_together()` takes every closing mark after a box, as it has since
-  #93: `sayin` and then 80 of `。`, `！`, `」` or `）` ran 230–239px past the
-  column; 40 did not, while Chromium set consecutive fullwidth marks half a
-  cell each. Both measured by a reviewer, neither by a gate. Since #125 each
-  takes a cell, and in Chrome 152 40 of `。`, `」` or `）` run 230px past a
-  28-cell column and 80 run 950px; `！` is as it was. Missing: a
-  bound for either, and a measurement of whether the browser would break a
-  run of closing marks that is not held; until then a long enough one runs
-  past the column's end. Neither is common in prose.
-
-
 
 - **`examples/render.sh` has been read, not run.** #15 asked for proof that it
   regenerates everything now removed. Half of that is proven by inspection —

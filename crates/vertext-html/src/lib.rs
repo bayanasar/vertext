@@ -680,12 +680,21 @@ fn render_slots(html: &mut String, slots: &[Slot], keep_edges: bool) {
     }
 }
 
-/// The slots from `i` on that must share a line: `i..i + 1` unless opening
-/// marks from `i` lead up to a box, or the slot at `i` is a box; then the
-/// opening marks, the box, and the marks after it that may not begin a line.
-/// Or unless the slot after `i` is a connector mark, an interpunct or a
-/// solidus: the browser lets those begin a line beside Han too, so the slot
-/// at `i` holds them, and the marks after them, the same way.
+/// The slots from `i` on that must share a line: `i..i + 1` unless the slot
+/// at `i` is a box, or an opening mark right before one; then that mark, the
+/// box, and the first mark after it that may not begin a line, and a
+/// connector mark, interpunct or solidus after that. Or unless the
+/// slot after `i` is a connector mark, an interpunct or a solidus: the browser
+/// lets those begin a line beside Han too, so the slot at `i` holds it.
+///
+/// One mark on each side is all a box needs, but for a connector. The browser
+/// keeps a mark from the box beside it only because a box is not a character,
+/// and between two marks its own rules hold (UAX #14 LB13, LB14: no break
+/// before a closing mark or a stop, none after an opening mark), which do not
+/// reach the connectors `joins` lists. Holding every mark of a run
+/// would also take the run out of the browser's reach where the page lets it
+/// break an overlong word (`overflow-wrap`), as pandoc's page does: after
+/// Han such a run breaks, held after a box it ran past the column's end.
 fn keep_together(slots: &[Slot], i: usize) -> (usize, usize) {
     // A formula is a box like a word: `$x$，` must not put the comma at the
     // top of the next line.
@@ -698,7 +707,7 @@ fn keep_together(slots: &[Slot], i: usize) -> (usize, usize) {
     while b < slots.len() && may_not_end_a_line(&slots[b]) {
         b += 1;
     }
-    let held = if b < slots.len() && is_box(&slots[b]) {
+    let held = if b < slots.len() && is_box(&slots[b]) && b - i <= 1 {
         b
     } else if i + 1 < slots.len() && !matches!(slots[i], Slot::Space(_)) && joins(slots, i + 1) {
         i
@@ -706,7 +715,12 @@ fn keep_together(slots: &[Slot], i: usize) -> (usize, usize) {
         return (i, i + 1);
     };
     let mut end = held + 1;
-    while end < slots.len() && may_not_start_a_line(slots, end) {
+    if end < slots.len() && may_not_start_a_line(slots, end) {
+        end += 1;
+    }
+    // A connector after that mark: the browser would let it begin a line
+    // even after a closing mark (`（1990）～`).
+    if end < slots.len() && joins(slots, end) {
         end += 1;
     }
     (i, end)
@@ -734,19 +748,25 @@ fn may_not_start_a_line(slots: &[Slot], i: usize) -> bool {
 /// and the `－` this repository sets as a range mark between numbers: none
 /// may begin a line, and the browser keeps few of them off one even beside
 /// Han. A lone `—` is a connector; two are a dash, which may begin a line, and
-/// which the browser keeps whole. Likewise only the first of a run of one
-/// mark (`好～～～`) joins: held whole, a run could be any length, and one
-/// longer than the column would run past its end.
+/// which the browser keeps whole. Likewise only the first of a run of these
+/// marks joins, whether the run repeats one mark (`好～～～`) or takes two in
+/// turn (`好～·～·`): held whole, a run could be any length, and one longer
+/// than the column would run past its end.
 fn joins(slots: &[Slot], i: usize) -> bool {
     let text = |j: Option<usize>| j.and_then(|j| slots.get(j)).map(Slot::text);
+    let after_one = i.checked_sub(1).and_then(|j| slots.get(j)).is_some_and(is_joiner);
     match &slots[i] {
         Slot::LatinWord(_) | Slot::MongolianRun(_) | Slot::Space(_) => false,
-        slot if slot.text() == "—" =>
-            text(Some(i + 1)) != Some("—") && text(i.checked_sub(1)) != Some("—"),
-        slot => matches!(slot.text(),
-                         "～" | "〜" | "~" | "-" | "–" | "－" | "·" | "・" | "‧" | "/" | "／")
-            && text(i.checked_sub(1)) != Some(slot.text()),
+        slot if slot.text() == "—" => text(Some(i + 1)) != Some("—") && !after_one,
+        slot => is_joiner(slot) && !after_one,
     }
+}
+
+/// A connector mark, an interpunct or a solidus, as `joins` lists them.
+fn is_joiner(slot: &Slot) -> bool {
+    !matches!(slot, Slot::LatinWord(_) | Slot::MongolianRun(_) | Slot::Space(_))
+        && matches!(slot.text(),
+                    "～" | "〜" | "~" | "-" | "–" | "—" | "－" | "·" | "・" | "‧" | "/" | "／")
 }
 
 /// An opening bracket or quotation mark: CLReq 6.1.1's marks that do not end
@@ -1095,11 +1115,17 @@ mod tests {
         assert_eq!(html.matches("vertext-nobreak").count(), 1, "{html}");
         // Every mark, one at a time, beside Han: the Han before it and the
         // mark are the one group, whatever kind of slot the mark is. Of a run
-        // of one mark only the first joins, so the group stays that long.
-        for mark in ["～", "〜", "~", "-", "–", "—", "－", "·", "・", "‧", "/", "／"] {
+        // of these marks only the first joins, so the group stays that long,
+        // whether the run repeats one mark or takes two in turn.
+        let marks = ["～", "〜", "~", "-", "–", "—", "－", "·", "・", "‧", "/", "／"];
+        for mark in marks {
             assert_eq!(groups(&format!("永{mark}永")), [format!("永{mark}")], "{mark}");
             let run: &[String] = if mark == "—" { &[] } else { &[format!("好{mark}")] };
             assert_eq!(groups(&format!("好{mark}{mark}{mark}")), run, "{mark}");
+            for other in marks.iter().filter(|&&other| other != mark) {
+                assert_eq!(groups(&format!("好{mark}{other}{mark}{other}好")),
+                           [format!("好{mark}")], "{mark}{other}");
+            }
         }
         // The vertical quotation marks around a box: `〝` opens, and either
         // of `〞` and `〟` closes.
@@ -1127,7 +1153,7 @@ mod tests {
         let html = render_document(input, RenderOptions::default());
         assert!(html.contains(&kept(&[slot("latin", "sayin"), slot("corner", "，")])), "{html}");
         assert!(html.contains(&kept(&[slot("vform", "（"), slot("latin", "2026"),
-                                      slot("vform", "）"), slot("corner", "。")])), "{html}");
+                                      slot("vform", "）")])), "{html}");
         assert!(html.contains(&kept(&[slot("vform", "《"), slot("mongolian", "ᠮᠣᠩᠭᠣᠯ"),
                                       slot("vform", "》")])), "{html}");
         assert!(html.contains(&kept(&[slot("latin", "a"), slot("corner", "，")])), "{html}");
@@ -1149,11 +1175,18 @@ mod tests {
         // In code the marks are code, and no edge is kept.
         let code = render_document("x，(y)，", RenderOptions { whole_strip_code: true, ..Default::default() });
         assert!(!code.contains("vertext-nobreak"), "{code}");
-        // A run of opening marks holds to the box as a whole, as a run of
-        // closing marks does.
-        let html = render_document("永「（sayin）」永", RenderOptions::default());
-        assert!(html.contains(&kept(&[slot("vform", "「"), slot("vform", "（"), slot("latin", "sayin"),
-                                      slot("vform", "）"), slot("vform", "」")])), "{html}");
+        // Only the mark next to the box holds to it: between two marks the
+        // browser keeps them together itself, and a run held whole could be
+        // any length.
+        assert_eq!(groups("永「（sayin）」永"), ["（sayin）"]);
+        assert_eq!(groups("永sayin。。。。永"), ["sayin。"]);
+        assert_eq!(groups("永《《《ᠮᠣᠩᠭᠣᠯ》》》永"), ["《ᠮᠣᠩᠭᠣᠯ》"]);
+        assert_eq!(groups("永～」永"), ["永～"]);
+        // A connector after the mark is held too, as the browser would let
+        // it begin a line after a closing mark; one after that is not.
+        assert_eq!(groups("永（1990）～（2000）永"), ["（1990）～", "（2000）"]);
+        assert_eq!(groups("永「sayin」·永"), ["「sayin」·"]);
+        assert_eq!(groups("永sayin。～·～永"), ["sayin。～"]);
         // A table cell is not prose, and keeps nothing together.
         let table = render_document("\u{E008}名\u{E009}sayin，\u{E001}", RenderOptions::default());
         assert!(table.contains(&slot("latin", "sayin")), "{table}");

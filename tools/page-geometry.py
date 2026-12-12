@@ -486,8 +486,16 @@ BOX_CLOSING = ["sayin，", "sayin。", "sayin）", "sayin！？", "50%。", "202
                "〝sayin〞", "〝sayin〟", "“sayin”", "‘sayin’", "［sayin］", "｛sayin｝",
                "〔sayin〕", "【sayin】", "〖sayin〗", "〈sayin〉",
                "2000～2010", "1990~2000", "1990－2000", "sayin〜", "sayin~", "sayin-",
-               "sayin–", "sayin—", "sayin·", "sayin・", "sayin‧", "sayin/", "sayin／"]
-BOX_OPENING = ["（sayin）", "「50%」", "《ᠮᠣᠩᠭᠣᠯ》"]
+               "sayin–", "sayin—", "sayin·", "sayin・", "sayin‧", "sayin/", "sayin／",
+               # Two marks after a box: only the first holds to it, and the
+               # browser keeps the second beside the first itself.
+               "sayin」。", "sayin）。", "50%）」", "ᠮᠣᠩᠭᠣᠯ》，", "sayin”。", "2000～」",
+               # A closing mark and then a connector, which the browser would
+               # let begin a line after the closing mark: both hold.
+               "（1990）～", "sayin」·", "sayin。／", "ᠮᠣᠩᠭᠣᠯ》—"]
+# Two opening marks before a box: only the second holds to it.
+BOX_OPENING = ["（sayin）", "「50%」", "《ᠮᠣᠩᠭᠣᠯ》", "「（sayin）」", "《「ᠮᠣᠩᠭᠣᠯ」》",
+               "「“sayin”」"]
 BOX_PROBES = ([(probe, k) for probe in BOX_CLOSING for k in range(1, 9)]
               + [(probe, k) for probe in BOX_OPENING for k in range(1, 4)])
 
@@ -551,17 +559,22 @@ def no_mark_beside_a_box_breaks(m, where):
     return fails
 
 
-# A run of one connector mark, interpunct or solidus, twice as long as the
-# column, between Han. The renderer holds a run's first mark to the slot
-# before it and no more, so a run longer than the column breaks inside it
-# rather than running past the column's end.
-RUNS = "～〜~-–—－·・‧/／"
+# A run of connector marks, interpuncts or solidi, twice as long as the
+# column, between Han: one mark over and over, or two in turn. The renderer
+# holds a run's first mark to the slot before it and no more, so a run longer
+# than the column breaks inside it rather than running past the column's end.
+RUNS = [*"～〜~-–—－·・‧/／", "～·", "-/", "・／", "—·"]
+
+
+def run_text(n, unit, escape=False):
+    """Han, `unit` as many times as makes twice `n` marks, and Han. Escaped
+    where Markdown would read a run: `~~` as strikeout, `--` as a dash."""
+    marks = "".join("\\" * (escape and c in "~-") + c for c in unit)
+    return "永" * 5 + marks * (2 * n // len(unit)) + "永" * 5
 
 
 def runs(n):
-    # Escaped where Markdown would read a run: `~~` as strikeout, `--` as a dash.
-    return "\n\n".join("永" * 5 + ("\\" * (mark in "~-") + mark) * (2 * n) + "永" * 5
-                       for mark in RUNS)
+    return "\n\n".join(run_text(n, unit, escape=True) for unit in RUNS)
 
 
 def no_run_overruns(m, where):
@@ -574,12 +587,63 @@ def no_run_overruns(m, where):
     for mark, copied, overrun in zip(RUNS, m["copied"], m["overrun"]):
         if overrun > 0.5:
             fails.append(f"{where}: a run of `{mark}` runs {overrun:.0f}px past the column's end")
-        written = "永" * 5 + mark * (2 * n) + "永" * 5
+        written = run_text(n, mark)
         if copied != written:
             fails.append(f"{where}: copying the run of `{mark}` gives {copied!r}")
     if not fails:
-        m["gap"] = (m.get("gap", "") + f"no run of {RUNS} runs past a column's end, "
+        m["gap"] = (m.get("gap", "") + f"no run of {' '.join(RUNS)} runs past a column's end, "
                     f"and each copies as written").strip()
+    return fails
+
+
+# A run of one closing or stop mark, twice as long as the column, after Han
+# and after a box. The browser breaks before none of these marks (UAX #14
+# LB13, LB16: no break before a closing punctuation or stop), so after Han
+# the run runs past the column's end in Chrome and Firefox alike, and holding
+# it to a box cannot bound it. What the renderer owes is that the box adds no
+# more than its own length to how far the run reaches. `！` is left out:
+# two of it are set as one slot in one cell (5.1.1.3).
+CLOSING = "。，、」）》"
+
+
+def without_overflow_wrap(css):
+    """The stylesheet on a page that does not break an overlong word, unlike
+    pandoc's, whose body sets `overflow-wrap: break-word`."""
+    return css + "\nbody { overflow-wrap: normal !important; }\n"
+
+
+def closing_runs(n):
+    return "\n\n".join(f"{'永' * 5}{head}{mark * (2 * n)}{'永' * 5}"
+                         for mark in CLOSING for head in ("好", "sayin"))
+
+
+def closing_runs_hold_no_further(m, where):
+    """A run of closing marks after a box reaches past the column's end no
+    further than the same run after Han, by more than the box is long; and
+    each column copies as written."""
+    fails = []
+    n = round(m["heights"][0] / m["cell"]) if m["heights"] else 0
+    if len(m["spans"]) != 2 * len(CLOSING):
+        return [f"{where}: {len(m['spans'])} columns for {2 * len(CLOSING)} runs"]
+    for k, mark in enumerate(CLOSING):
+        han, box = m["overrun"][2 * k], m["overrun"][2 * k + 1]
+        word = [end - start for kind, text, start, end, _ in m["spans"][2 * k + 1]
+                if text == "sayin"]
+        if not word:
+            fails.append(f"{where}: no `sayin` before the run of `{mark}`")
+            continue
+        if box > han + word[0] + 0.5:
+            fails.append(f"{where}: after a box the run of `{mark}` runs {box:.0f}px past "
+                         f"the column's end, after Han {han:.0f}px, the box {word[0]:.0f}px")
+        for j, head in enumerate(("好", "sayin")):
+            written = "永" * 5 + head + mark * (2 * n) + "永" * 5
+            if m["copied"][2 * k + j] != written:
+                fails.append(f"{where}: copying the run of `{mark}` after `{head}` gives "
+                             f"{m['copied'][2 * k + j]!r}")
+    if not fails:
+        m["gap"] = (m.get("gap", "") + f"a run of {' '.join(CLOSING)} runs past the "
+                    f"column's end by {max(m['overrun']):.0f}px at most, after a box no "
+                    f"further than after Han by more than the box, and each copies as written").strip()
     return fails
 
 
@@ -985,6 +1049,10 @@ CASES = [
     ("beside-a-box", beside_boxes, {}, (900, 700),
      ["Noto Sans SC", "Vertext Noto Sans Mongolian"], [no_mark_beside_a_box_breaks]),
     ("runs", runs, {}, (900, 700), ["Noto Sans SC"], [no_run_overruns]),
+    ("closing-runs", closing_runs, {}, (900, 700), ["Noto Sans SC"],
+     [closing_runs_hold_no_further]),
+    ("closing-runs-no-wrap", closing_runs, {}, (900, 700), ["Noto Sans SC"],
+     [closing_runs_hold_no_further], {"stylesheet": without_overflow_wrap}),
     ("bichig-lines", BICHIG, {"vertext-progression": "lr"}, (900, 700),
      ["Noto Sans SC", "Vertext Noto Sans Mongolian"], [line_pitch(["mongolian"])]),
     ("latin-lines", short_latin, {}, (900, 700), ["Noto Sans SC"],
