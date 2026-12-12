@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-12
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151)
 <!-- /progress -->
 
 ## What this is
@@ -1578,6 +1578,13 @@ nothing in the core may foreclose it.
   hold the Han after its run, the closing runs are red with and without
   `overflow-wrap`.
 
+- **`examples/render.sh` regenerates what it was trusted to** (#151). It
+  had been read, not run (#15), as no machine had Quarto. Run with Quarto
+  1.11.9 after removing `examples/_extensions/`, `examples/quarto-demo.html`
+  and `examples/quarto-demo_files/`, it exits 0 and both come back: the
+  extension a copy of `extensions/vertext` identical byte for byte, and
+  the demo rendered through the binary into vertext's columns.
+
 ## Not sealed
 
 - **Callouts and tabsets are measured by hand, in Chrome only.** They are
@@ -1591,14 +1598,6 @@ nothing in the core may foreclose it.
   site's crew cards need their stylesheet in logical properties to look
   right vertically; that change is the site's, after it takes 0.5.0.
 
-- **`examples/render.sh` has been read, not run.** #15 asked for proof that it
-  regenerates everything now removed. Half of that is proven by inspection —
-  `examples/_extensions/` is a `cp -R` from `extensions/vertext`, which is the
-  same operation whose result was just compared byte for byte. The other half
-  is `quarto render`, and **quarto is not installed on this machine**, so the
-  demo output under `examples/` was untracked on the strength of the script's
-  text rather than a run. Whoever has Quarto should run `./examples/render.sh`
-  from a clean checkout and confirm both paths come back.
 - **The lesson site built on this engine has not moved to the declared
   measure** (#26). It sets `--vertext-column-height: calc(100% - 2rem)`
   directly, which overrides the engine's budget, so its pages still follow the
