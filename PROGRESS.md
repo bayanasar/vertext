@@ -1743,7 +1743,10 @@ nothing in the core may foreclose it.
   element again around what lies between them, so the element holds
   exactly its slots. One that covers part of a Latin word stays inside the
   word's slot (`H~2~O`); one that covers part of a bichig word takes the
-  whole word, which a tag in its middle would break; one that runs into the
+  whole word, which a tag in its middle would break, in a column and in a
+  paragraph that goes horizontal, where a mark in the word had cut its span
+  and left a suffix's U+202F joint in the body's face, so that the suffix
+  took its word-initial form in Chromium 158 (#169); one that runs into the
   next column is cut at the column's end (U+E011, U+E012), and the pieces
   after the first lose the id, as does a link or a span in a heading's
   hidden copy for the table of contents. Code reads no marks. A Latin word and a bichig run are

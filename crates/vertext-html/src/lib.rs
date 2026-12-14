@@ -517,41 +517,52 @@ fn block_kinds(segments: &[(Mode, String)], whole_strip_code: bool) -> Vec<Optio
 /// same reason the layout keeps it inside `Slot::MongolianRun`: it is the joint
 /// of a suffix, and a font that receives it split receives two words.
 fn mark_mongolian_runs(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
+    // The ranges' marks (#167) are not text: a run is found in the text
+    // without them, as a column finds it, so a mark in a word neither ends
+    // the run nor keeps a U+202F joint out of it. A range that covers part of
+    // a run takes the whole run, as in a column: a tag inside the word would
+    // cut the span, and a joint left outside it falls into the body's face.
+    // Everywhere else the marks stay where they stand, one character at a
+    // time.
+    let (clean, mut ranges) = Ranges::take(text);
+    let chars: Vec<(usize, char)> = clean.char_indices().collect();
+    let end = |index: usize| chars.get(index).map(|&(at, _)| at).unwrap_or(clean.len());
     let in_run = |index: usize| -> bool {
-        let ch = chars[index];
+        let ch = chars[index].1;
         if is_mongolian(ch) {
             return true;
         }
         if ch != '\u{202F}' {
             return false;
         }
-        let before = index.checked_sub(1).map(|i| is_mongolian(chars[i])).unwrap_or(false);
-        let after = chars.get(index + 1).copied().map(is_mongolian).unwrap_or(false);
+        let before = index.checked_sub(1).map(|i| is_mongolian(chars[i].1)).unwrap_or(false);
+        let after = chars.get(index + 1).map(|&(_, c)| is_mongolian(c)).unwrap_or(false);
         before && after
     };
 
     let mut html = String::with_capacity(text.len());
     let mut index = 0;
     while index < chars.len() {
+        let start = index;
         if in_run(index) {
-            let start = index;
             while index < chars.len() && in_run(index) {
                 index += 1;
             }
-            let run: String = chars[start..index].iter().collect();
+            let (from, to) = (end(start), end(index));
+            ranges.before(&mut html, from, to, true);
             html.push_str("<span class=\"vertext-mongolian-inline\">");
-            html.push_str(&escape(&run));
+            ranges.write_slot(&mut html, &clean[from..to], from, to, true);
             html.push_str("</span>");
+            ranges.after(&mut html, to);
         } else {
-            let start = index;
-            while index < chars.len() && !in_run(index) {
-                index += 1;
-            }
-            let plain: String = chars[start..index].iter().collect();
-            html.push_str(&escape(&plain));
+            index += 1;
+            let (from, to) = (end(start), end(index));
+            ranges.before(&mut html, from, to, false);
+            ranges.write_slot(&mut html, &clean[from..to], from, to, false);
+            ranges.after(&mut html, to);
         }
     }
+    ranges.finish(&mut html);
     html
 }
 
@@ -985,7 +996,9 @@ impl Ranges {
     /// again, outermost first.
     fn resume(&mut self, html: &mut String) {
         self.suspended.iter().for_each(|_| html.push(RANGE_RESUME));
-        self.open = std::mem::take(&mut self.suspended);
+        // On top of any still open: a horizontal paragraph suspends nothing.
+        let suspended = std::mem::take(&mut self.suspended);
+        self.open.extend(suspended);
     }
 
     /// After the last column: any range still open, opened and closed, so
@@ -2030,6 +2043,32 @@ mod tests {
                     && order.windows(2).all(|w| w[1] == w[0] + 1 || w[1] == 0),
                     "case {case}: {input:?} opened {order:?}\n{html}");
             assert_eq!(read_ranges(&html), opened, "case {case}: {input:?}");
+        }
+    }
+
+    /// A paragraph that goes horizontal finds its bichig runs in the text
+    /// without the marks, and a range over part of a run takes the whole run,
+    /// as in a column (#169): a mark in the word cut the inline span, and a
+    /// suffix's U+202F joint fell outside it, into the body's face, where the
+    /// suffix took its word-initial form. Elsewhere the marks stay in place.
+    #[test]
+    fn a_horizontal_paragraph_keeps_a_bichig_word_whole_around_a_range() {
+        let (o, c) = (RANGE_OPEN, RANGE_CLOSE);
+        const NNBSP: char = '\u{202F}';
+        let english = "An English paragraph with enough Latin words to go horizontal";
+        let span = |word: &str| format!("<span class=\"vertext-mongolian-inline\">{word}</span>");
+        for (marked, want) in [
+            (format!("ᠮᠣᠩᠭᠣᠯ{NNBSP}{o}ᠤᠨ{c}"), format!("{o}{}{c}", span("ᠮᠣᠩᠭᠣᠯ\u{202F}ᠤᠨ"))),
+            (format!("{o}ᠮᠣᠩ{c}ᠭᠣᠯ"), format!("{o}{}{c}", span("ᠮᠣᠩᠭᠣᠯ"))),
+            (format!("{o}ᠮᠣᠩᠭᠣᠯ{c}"), format!("{o}{}{c}", span("ᠮᠣᠩᠭᠣᠯ"))),
+            (format!("a {o}link{c} b"), format!("a {o}link{c} b")),
+            (format!("{o}a ᠮᠣᠩ{c}ᠭᠣᠯ b"), format!("{o}a {}{c} b", span("ᠮᠣᠩᠭᠣᠯ"))),
+        ] {
+            let html = render_document(&format!("{english} {marked} {english}."),
+                                       RenderOptions::default());
+            assert!(html.contains("vertext-horizontal-prose"), "{html}");
+            assert_eq!(read_ranges(&html), marked.matches(o).count());
+            assert!(html.contains(&want), "{want:?} in {html}");
         }
     }
 

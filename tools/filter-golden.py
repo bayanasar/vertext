@@ -879,7 +879,7 @@ vertext: true
 |---|---|
 | [甲](https://example.com/a) | *乙* |
 
-An English paragraph with a [link](https://example.com/en) and **bold** words in it.
+An English paragraph with a [link](https://example.com/en) and **bold** words in it, and a bichig word with its suffix in bold, ᠮᠣᠩᠭᠣᠯ\u202f**ᠤᠨ**.
 """
 
 # Each element the page must hold, as its opening tag and the text inside it
@@ -903,7 +903,13 @@ RANGED_WANT = [
     ("<em>", "乙"),
     ('<a href="https://example.com/en">', "link"),
     ("<strong>", "bold"),
+    ("<strong>", "ᠮᠣᠩᠭᠣᠯᠤᠨ"),
 ]
+
+# The bichig word in the English paragraph, whole in one span with its
+# suffix's joint, inside the strong emphasis that took it (#169).
+RANGED_WORD = ('<strong><span class="vertext-mongolian-inline">'
+               '\u182e\u1823\u1829\u182d\u1823\u182f\u202f\u1824\u1828</span></strong>')
 
 
 def ranges_problems(pandoc):
@@ -953,10 +959,13 @@ def ranges_problems(pandoc):
         if html.count(f'id="{anchor}"') != 1:
             fails.append(f'ranges: id="{anchor}" is on the page '
                          f'{html.count(f"id={chr(34)}{anchor}{chr(34)}")} times, not once')
+    if RANGED_WORD not in text:
+        fails.append("ranges: the bichig word in the English paragraph is not one span, "
+                     "joint and suffix included, inside its <strong>")
     # Copied, the column reads as written.
     plain = re.sub(r"<[^>]+>", "", text)
     for line in ["山川异域，风月同天。寄诸佛子，共结来缘。見鑑真東渡，所司在此。",
-                 "列表裏的連結與加粗。", "An English paragraph with a link and bold words in it."]:
+                 "列表裏的連結與加粗。", "An English paragraph with a link and bold words in it,"]:
         if line not in re.sub(r"\s+(?=[^A-Za-z])|(?<=[^A-Za-z])\s+", "", plain) and line not in plain:
             fails.append(f"ranges: the page does not read {line!r}")
     return fails
