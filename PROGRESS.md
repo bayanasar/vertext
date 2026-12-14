@@ -1609,6 +1609,21 @@ nothing in the core may foreclose it.
   from before #127, a gap of 496 to 1284px, as recorded when it was
   written.
 
+- **A callout's header stays inside the callout** (#157). Quarto styles
+  the header for a horizontal page in physical terms: `margin-bottom:
+  -0.2em` draws the body up under it and `border-top-right-radius` rounds
+  it into the callout's corner. On a vertical page the header is a strip
+  down the callout's block-start side, so the margin lengthened it past
+  the callout's bottom edge, 3px at `.9rem` (y=22..385 in a callout of
+  21..383 in Chrome 152, 22..430 in 21..428 in Firefox 140), and its
+  square end showed outside the rounded corner, in a screenshot at four
+  times the scale. Both vertical modes now give the header the same
+  intent in logical properties (`margin-block-end`, `padding-block-start`,
+  `border-start-start-radius`, `border-start-end-radius`), and a
+  collapsible header none, as Quarto does. Measured by the callout check
+  in the next entry: red in both browsers before, the header at
+  22..382 and 22..427 after, and the corner rounded with the callout's.
+
 ## Not sealed
 
 - **Callouts and tabsets are measured by hand, in Chrome only.** They are

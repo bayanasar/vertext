@@ -239,12 +239,41 @@ local TOC_ANCHOR_RULES = [[
     white-space: nowrap;
   }]]
 
+-- Quarto builds a callout for a horizontal page and styles its header in
+-- physical terms. Both modes turn the page vertical, so both carry this.
+local CALLOUT_RULES = [[
+  /* Quarto's callout header: `margin-bottom: -0.2em` draws the body up under
+     it, `padding-top: .2em` spaces its text from the top edge, and
+     `border-top-right-radius` rounds it into the callout's corner. On a
+     vertical page the header is a strip down the callout's block-start side,
+     so the negative bottom margin lengthens it 0.2em past the callout's
+     bottom edge (3px at .9rem, in Chrome 152 and Firefox 140), and its
+     square end pokes out of the callout's rounded corner. The same intent in
+     logical terms: */
+  body .callout.callout-titled > .callout-header {
+    margin-bottom: 0;
+    margin-block-end: -0.2em;
+    padding-top: 0;
+    padding-block-start: .2em;
+  }
+  body .callout.callout-style-default > div.callout-header {
+    border-top-right-radius: 0;
+    border-start-start-radius: calc(.375rem - 1px);
+    border-start-end-radius: calc(.375rem - 1px);
+  }
+  /* A collapsible callout's header has neither, as Quarto has it. */
+  body .callout.callout-style-default .callout-header[aria-expanded] {
+    margin-block-end: 0;
+    padding-block-start: 0;
+  }]]
+
 -- A mode's stylesheet with its writing mode and the shared rules filled in.
 -- The rules go in by function, as `inset(50%)` would be a capture in a
 -- replacement string.
 local function mode_style(css, writing_mode)
   return (css:gsub('WRITING_MODE', writing_mode)
-             :gsub('TOC_ANCHOR_RULES', function() return TOC_ANCHOR_RULES end))
+             :gsub('TOC_ANCHOR_RULES', function() return TOC_ANCHOR_RULES end)
+             :gsub('CALLOUT_RULES', function() return CALLOUT_RULES end))
 end
 
 -- Document mode: the body stays a normal horizontal page (navbar, sidebar,
@@ -360,6 +389,7 @@ local function document_style(mode)
      the THEME does, and overrides this at matching specificity. */
   body #quarto-margin-sidebar, body .toc-active #TOC { display: none; }
 TOC_ANCHOR_RULES
+CALLOUT_RULES
   /* Give the document the full width of the window.
      Quarto's article grid reserves margin columns for a sidebar and a table
      of contents; in a horizontally scrolling document those reservations are
@@ -686,6 +716,7 @@ local function page_style(mode)
      `title-block-style: none` in the document's own YAML. */
   body #title-block-header { display: none; }
 TOC_ANCHOR_RULES
+CALLOUT_RULES
   /* A vertext strip runs its own flex geometry and must not be rotated a
      second time by the page's writing mode. Nested in an orthogonal flow it
      takes the viewport height as its block size and sizes its inline axis to
