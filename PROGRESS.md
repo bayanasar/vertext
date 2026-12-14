@@ -1645,6 +1645,18 @@ nothing in the core may foreclose it.
   weaker selector changed nothing, so the case passed. The full gate, 25
   cases in each browser, is green.
 
+- **Callouts stand apart, and a simple one's text in its box** (#162).
+  Quarto spaces callouts with `margin-top` and `margin-bottom: 1.25rem`,
+  and a simple or minimal callout's text from its title with `margin-top:
+  .5em; margin-bottom: -0.4em`: block spacing on a horizontal page, on the
+  line on a vertical one. Nine callouts in a row stood 0px apart across the
+  columns in Chrome 152 and Firefox 140, each 2.5rem short along them; a
+  simple and a minimal callout's columns began half an em down and ran
+  13px past the box (y=54..396 in 21..383, Chrome), and the minimal one's
+  title met its text, 2px over. Both vertical modes now say the same in
+  `margin-block`. Measured by the callout cases of the entry after next,
+  red before this, green after.
+
 ## Not sealed
 
 - **A callout and a tabset are measured in one case each, Safari not at
