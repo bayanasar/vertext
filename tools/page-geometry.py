@@ -1183,6 +1183,22 @@ FRAMED = PROSE + "\n\n" + "".join(
 ) + ":::\n\n" + PROSE
 
 
+def rgba(colour):
+    """A computed colour as 0-255 channels and alpha. Chrome serialises a
+    `color-mix()` as `rgb()`, Firefox as `color(srgb ...)` in 0-1."""
+    numbers = [float(n) for n in re.findall(r"[-\d.]+", colour.split("(", 1)[1])]
+    if colour.startswith("color("):
+        r, g, b, *a = numbers
+        return (r * 255, g * 255, b * 255, a[0] if a else 1.0)
+    r, g, b, *a = numbers
+    return (r, g, b, a[0] if a else 1.0)
+
+
+def same_colour(a, b):
+    return all(abs(x - y) < 1 for x, y in zip(rgba(a)[:3], rgba(b)[:3])) and \
+        abs(rgba(a)[3] - rgba(b)[3]) < 0.01
+
+
 def before(a, b, mode):
     """Box `a` lies wholly before box `b` across the columns: to its right
     under `vertical-rl`, to its left under `vertical-lr`."""
@@ -1226,6 +1242,15 @@ def callout_kept(c, mark, cell, where, opened):
     fails = []
     if not any(width > 0 for width, _ in c["borders"].values()):
         fails.append(f"{where}: {what} has no border on any side")
+    # The accent bar runs along the start of every line (#159): the top,
+    # under either vertical progression. The other edges share one width
+    # and one colour.
+    start, rest = c["borders"]["top"], [c["borders"][e] for e in ("right", "bottom", "left")]
+    if (start[0] <= max(w for w, _ in rest) or len({w for w, _ in rest}) != 1
+            or not all(same_colour(colour, rest[0][1]) for _, colour in rest)
+            or same_colour(start[1], rest[0][1])):
+        fails.append(f"{where}: {what} has no accent bar at the start of its lines: "
+                     + ", ".join(f"{e} {w:g}px {col}" for e, (w, col) in c["borders"].items()))
     if c["header"] and not inside(c["header"], c["box"]):
         fails.append(f"{where}: the header of {what}, y={c['header'][1]:.0f}..{c['header'][3]:.0f}, "
                      f"leaves the box, y={c['box'][1]:.0f}..{c['box'][3]:.0f}")
@@ -1303,6 +1328,11 @@ def kept(m, where):
             continue
         for c, (_, _, mark) in zip(m[phase], CALLOUTS):
             fails += callout_kept(c, mark, cell, where, opened)
+        # Each kind its own accent colour.
+        accents = [c["borders"]["top"][1] for c in m[phase][:5]]
+        if any(same_colour(a, b) for i, a in enumerate(accents) for b in accents[i + 1:]):
+            fails.append(f"{where}: two of the five kinds of callout share an accent "
+                         f"colour: {accents}")
         # Quarto sets callouts 1.25rem apart, along the block axis.
         for (a, (_, _, ma)), (b, (_, _, mb)) in zip(zip(m[phase], CALLOUTS),
                                                     zip(m[phase][1:], CALLOUTS[1:])):

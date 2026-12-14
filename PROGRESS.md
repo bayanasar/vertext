@@ -1697,6 +1697,23 @@ nothing in the core may foreclose it.
   taken out (the entries above). The full gate, 27 cases in each browser,
   is green.
 
+- **A callout's accent bar runs along the start of its lines** (#159).
+  Quarto draws it as `border-left: 5px solid`, coloured by kind, which on
+  a horizontal page is where every line starts. On a vertical page the
+  left edge is the end of the reading across the columns, and every line
+  starts at the top, under either progression. The bar is now
+  `border-inline-start` in both vertical modes, in the colours Quarto
+  takes by default (Bootstrap's `--bs-blue` for a note, `--bs-green` for a
+  tip, `--bs-yellow` for a warning, `--bs-orange` for a caution, `--bs-red`
+  for an important one), and the left edge takes the grey of the other
+  edges. The header's corner beside the bar is square, as it is on a
+  horizontal page. A document that sets `$callout-color-*` in its own SCSS
+  keeps Bootstrap's colour on a vertical page. The callout cases check
+  that the top edge is wider than the other three, which share one width
+  and colour, and that the five kinds differ: red on the filter before
+  this in Chrome 152 and Firefox 140, every callout with its 5px bar on
+  the left and the five kinds' tops one grey; green after.
+
 ## Not sealed
 
 - **Callouts and tabsets are measured at one window, and Safari not at

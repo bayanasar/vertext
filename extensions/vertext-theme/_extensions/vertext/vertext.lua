@@ -250,7 +250,8 @@ local QUARTO_BOX_RULES = [[
      so the negative bottom margin lengthens it 0.2em past the callout's
      bottom edge (3px at .9rem, in Chrome 152 and Firefox 140), and its
      square end pokes out of the callout's rounded corner. The same intent in
-     logical terms: */
+     logical terms; the corner beside the accent bar stays square, as it is
+     on a horizontal page, and the other is rounded: */
   body .callout.callout-titled > .callout-header {
     margin-bottom: 0;
     margin-block-end: -0.2em;
@@ -259,7 +260,7 @@ local QUARTO_BOX_RULES = [[
   }
   body .callout.callout-style-default > div.callout-header {
     border-top-right-radius: 0;
-    border-start-start-radius: calc(.375rem - 1px);
+    border-start-start-radius: 0;
     border-start-end-radius: calc(.375rem - 1px);
   }
   /* A collapsible callout's header has neither, as Quarto has it. */
@@ -283,6 +284,26 @@ local QUARTO_BOX_RULES = [[
     margin-bottom: 0;
     margin-block: .5em -0.4em;
   }
+  /* The accent bar. Quarto draws it as `border-left: 5px solid`, coloured
+     by kind, along the start of every line of a horizontal page. On a
+     vertical page the left edge is the end of the reading across the
+     columns, and a line starts at the top under either progression, so the
+     bar moves to `border-inline-start`. The colours are those Quarto takes
+     by default ($callout-color-note: $blue, tip $green, important $red,
+     caution $orange, warning $yellow), which Bootstrap publishes as
+     `--bs-blue` and the rest, and the left edge gets the other edges' grey,
+     which Quarto mixes from the text and background colours. A document
+     that sets $callout-color-* in its own SCSS keeps Bootstrap's colour
+     here. */
+  body div.callout.callout-style-default, body div.callout.callout-style-simple {
+    border-left: 1px solid color-mix(in srgb, var(--bs-body-color) 15%, var(--bs-body-bg));
+    border-inline-start: 5px solid color-mix(in srgb, var(--bs-body-color) 75%, transparent);
+  }
+  body div.callout-note.callout { border-inline-start-color: var(--bs-blue); }
+  body div.callout-tip.callout { border-inline-start-color: var(--bs-green); }
+  body div.callout-important.callout { border-inline-start-color: var(--bs-red); }
+  body div.callout-caution.callout { border-inline-start-color: var(--bs-orange); }
+  body div.callout-warning.callout { border-inline-start-color: var(--bs-yellow); }
   /* A column is as long as the window allows (`--vertext-column-height`),
      which is right on the page and too long in a box shorter than the page:
      in page mode a callout's text ran 50px past its bottom edge and a tab's
