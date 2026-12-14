@@ -83,9 +83,10 @@ Promise.all([document.fonts.ready,
   const root = getComputedStyle(document.documentElement);
   const cell = parseFloat(root.getPropertyValue('--vertext-cell'));
   // The paragraphs' columns. Each page's title is its fixture's name, Latin,
-  // and a heading over a vertical body is a column too, so it is left out.
+  // and a heading over a vertical body is a column too, so it is left out,
+  // and so is a column not drawn: in a collapsed callout or a hidden tab.
   const columns = [...document.querySelectorAll('.vertext-column:not(.vertext-column-heading)')]
-    .filter(c => c.textContent.trim());
+    .filter(c => c.textContent.trim() && c.getClientRects().length);
   // A column's slots in order: its children, and the slots inside a span
   // that keeps a box and its marks on one line.
   const slotsOf = c => [...c.children]
@@ -217,9 +218,10 @@ Promise.all([document.fonts.ready,
     const r = drawn && drawn.getBoundingClientRect();
     result.anchorReach = r ? [r.left, r.right, innerWidth] : null;
   }
-  // A callout and a tabset as Quarto builds them (#156): each box, the sides
-  // its border is drawn on, its title, and the columns of its text. A
-  // column's height is its computed one, as `heights` is.
+  // Callouts and tabsets as Quarto builds them (#156, #160): each box, the
+  // width and colour of each side of its border, its title, its header, and
+  // the columns of its text. A column's height is its computed one, as
+  // `heights` is.
   const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
   const columnsIn = e => [...e.querySelectorAll('.vertext-column')].map(c =>
     [...box(c), parseFloat(getComputedStyle(c).height), c.textContent]);
@@ -228,6 +230,12 @@ Promise.all([document.fonts.ready,
     const cs = getComputedStyle(e);
     return ['Top', 'Right', 'Bottom', 'Left'].filter(side =>
       cs[`border${side}Style`] !== 'none' && parseFloat(cs[`border${side}Width`]) > 0);
+  };
+  const borders = e => {
+    const cs = getComputedStyle(e);
+    return Object.fromEntries(['Top', 'Right', 'Bottom', 'Left'].map(side => [side.toLowerCase(),
+      [cs[`border${side}Style`] === 'none' ? 0 : parseFloat(cs[`border${side}Width`]),
+       cs[`border${side}Color`]]]));
   };
   // The title as drawn: the box of its visible text, without the label kept
   // for screen readers, and not its container, which the header's flex
@@ -241,41 +249,59 @@ Promise.all([document.fonts.ready,
     const r = range.getBoundingClientRect();
     return [texts.map(n => n.textContent.trim()).join(''), r.left, r.top, r.right, r.bottom];
   };
-  result.callouts = [...document.querySelectorAll('.callout')].map(c => {
+  const callouts = () => [...document.querySelectorAll('.callout')].map(c => {
     const title = c.querySelector('.callout-title-container');
     const header = c.querySelector('.callout-header');
     const body = c.querySelector('.callout-body');
     return {
+      classes: c.className,
+      mode: getComputedStyle(c).writingMode,
       box: box(c),
-      sides: sides(c),
-      clips: getComputedStyle(c).overflow,
+      borders: borders(c),
       title: title ? drawn(title) : null,
       header: header ? box(header) : null,
-      columns: body ? columnsIn(body) : [],
+      collapsible: !!(header && header.matches('[data-bs-toggle="collapse"]')),
+      bodyShown: !!(body && shown(body)),
+      columns: body && shown(body) ? columnsIn(body) : [],
     };
   });
-  // Each tabset's tabs and panes, as the page opens and again after a click
-  // on its last tab, which Bootstrap answers by fading the pane in.
-  const tabsets = () => [...document.querySelectorAll('.panel-tabset')].map(t => {
+  const tabset = t => {
     const nav = t.querySelector('.nav-tabs');
+    const frame = t.querySelector('.tab-content');
     return {
+      mode: getComputedStyle(t).writingMode,
       tabs: nav ? [...nav.querySelectorAll('.nav-link')].map(a => a.textContent.trim()) : [],
       nav: nav ? box(nav) : null,
       // The panes' frame: Quarto draws the border on the tab content, and a
       // pane itself has neither border nor background.
-      frame: t.querySelector('.tab-content') ? box(t.querySelector('.tab-content')) : null,
-      frameSides: t.querySelector('.tab-content') ? sides(t.querySelector('.tab-content')) : [],
+      frame: frame ? box(frame) : null,
+      frameSides: frame ? sides(frame) : [],
       panes: [...t.querySelectorAll('.tab-pane')].map(p =>
         ({ shown: shown(p), box: box(p), columns: shown(p) ? columnsIn(p) : [] })),
     };
-  });
-  result.tabsets = tabsets();
-  const lastTabs = [...document.querySelectorAll('.panel-tabset .nav-tabs')]
-    .map(n => [...n.querySelectorAll('.nav-link')].pop()).filter(Boolean);
-  if (lastTabs.length) {
-    lastTabs.forEach(a => a.click());
-    await new Promise(done => setTimeout(done, 1000));
-    result.tabsetsAfter = tabsets();
+  };
+  const settle = () => new Promise(done => setTimeout(done, 1000));
+  result.callouts = callouts();
+  result.rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  result.tabsets = [...document.querySelectorAll('.panel-tabset')].map(tabset);
+  // Every collapsible callout opened by a click on its header, which
+  // Bootstrap answers by sliding the body open.
+  const toggles = [...document.querySelectorAll('.callout-header[data-bs-toggle="collapse"]')];
+  if (toggles.length) {
+    toggles.forEach(h => h.click());
+    await settle();
+  }
+  result.calloutsOpened = callouts();
+  // Each tab after the first clicked in turn, which Bootstrap answers by
+  // fading its pane in.
+  result.tabClicks = [];
+  for (const [i, t] of [...document.querySelectorAll('.panel-tabset')].entries()) {
+    for (const [k, a] of [...t.querySelectorAll('.nav-tabs .nav-link')].entries()) {
+      if (k === 0) continue;
+      a.click();
+      await settle();
+      result.tabClicks.push([i, k, tabset(t)]);
+    }
   }
   fetch('result', { method: 'POST', body: JSON.stringify(result) });
 });
@@ -348,7 +374,7 @@ def page(pandoc, work, name, text, meta, body_faces, stylesheet="vertext.css"):
 FONTS_IN_WORK = {}
 
 
-def quarto_page(quarto, work, name, text, body_faces, stylesheet=None):
+def quarto_page(quarto, work, name, text, meta, body_faces, stylesheet=None):
     """A document through `quarto render`, with the extension as a project
     installs it: a callout and a tabset are Quarto's own nodes, built by
     Quarto, and the shim that stands in for Quarto elsewhere here builds
@@ -360,7 +386,8 @@ def quarto_page(quarto, work, name, text, body_faces, stylesheet=None):
         (project / "_extensions").mkdir(parents=True)
         shutil.copytree(STYLESHEET.parent, project / "_extensions" / "vertext")
     source = project / f"{name}.qmd"
-    source.write_text(f"---\ntitle: {name}\nvertext: true\nfilters: [vertext]\n"
+    front = "".join(f"{key}: {value}\n" for key, value in meta.items())
+    source.write_text(f"---\ntitle: {name}\nvertext: true\n{front}filters: [vertext]\n"
                       f"format: {{vertext-html: default}}\n---\n\n{text}\n", encoding="utf-8")
     env = dict(os.environ, PATH=f"{BINARY.parent}:{os.environ['PATH']}")
     done = subprocess.run([quarto, "render", str(source), "--quiet"], cwd=project,
@@ -1128,27 +1155,40 @@ def boxes_keep_their_places(m, where):
     return fails
 
 
-# A callout and a tabset of prose, as Quarto builds them (#124, #156).
-FRAMED = f"""{PROSE}
+# Callouts and a tabset of prose, as Quarto builds them (#124, #156, #160):
+# the five kinds, the simple and minimal appearances, one left to Quarto to
+# title, and a collapsible one; a tabset of three panes. Each callout's and
+# each pane's text carries a character no other has, to find it by.
+CALLOUTS = [(".callout-note", "注意", "甲"), (".callout-tip", "提示", "乙"),
+            (".callout-warning", "警告", "丙"), (".callout-caution", "小心", "丁"),
+            (".callout-important", "要緊", "戊"), ('.callout-note appearance="simple"', "簡單", "己"),
+            ('.callout-note appearance="minimal"', "極簡", "庚"), (".callout-note", None, "辛"),
+            ('.callout-note collapse="true"', "摺疊", "壬")]
+PANES = "子丑寅"
+FRAMED = PROSE + "\n\n" + "".join(
+    f"::: {{{attrs}}}\n" + (f"## {title}\n\n" if title else "")
+    + f"標註框{mark}的中文。{PROSE[:60]}\n:::\n\n" for attrs, title, mark in CALLOUTS
+) + "::: {.panel-tabset}\n" + "".join(
+    f"## {mark}\n\n標籤頁{mark}的中文。{PROSE[:60]}\n\n" for mark in PANES
+) + ":::\n\n" + PROSE
 
-::: {{.callout-note}}
-## 注意
 
-標註框裏的中文。{PROSE[:60]}
-:::
+def before(a, b, mode):
+    """Box `a` lies wholly before box `b` across the columns: to its right
+    under `vertical-rl`, to its left under `vertical-lr`."""
+    if mode == "vertical-lr":
+        return a[2] <= b[0] + 0.5
+    return a[0] >= b[2] - 0.5
 
-::: {{.panel-tabset}}
-## 甲
 
-標籤頁甲的中文。{PROSE[:60]}
+def inside(a, b):
+    return (a[0] >= b[0] - 0.5 and a[2] <= b[2] + 0.5
+            and a[1] >= b[1] - 0.5 and a[3] <= b[3] + 0.5)
 
-## 乙
 
-標籤頁乙的中文。{PROSE[:60]}
-:::
-
-{PROSE}
-"""
+def extent(columns):
+    return [min(c[0] for c in columns), min(c[1] for c in columns),
+            max(c[2] for c in columns), max(c[3] for c in columns)]
 
 
 def columns_inside(columns, outer, cell, what, where):
@@ -1156,11 +1196,11 @@ def columns_inside(columns, outer, cell, what, where):
     fails = []
     if not columns:
         return [f"{where}: {what} has no column"]
-    l0, t0, r0, b0 = outer
     for l, t, r, b, height, _ in columns:
-        if l < l0 - 0.5 or r > r0 + 0.5 or t < t0 - 0.5 or b > b0 + 0.5:
+        if not inside((l, t, r, b), outer):
             fails.append(f"{where}: a column of {what}, x={l:.0f}..{r:.0f} y={t:.0f}..{b:.0f}, "
-                         f"leaves it, x={l0:.0f}..{r0:.0f} y={t0:.0f}..{b0:.0f}")
+                         f"leaves it, x={outer[0]:.0f}..{outer[2]:.0f} "
+                         f"y={outer[1]:.0f}..{outer[3]:.0f}")
         cells = height / cell
         if cells < 1 or abs(cells - round(cells)) > 0.01:
             fails.append(f"{where}: a column of {what} is {height:.2f}px, "
@@ -1168,69 +1208,97 @@ def columns_inside(columns, outer, cell, what, where):
     return fails
 
 
-def frames_kept(m, where):
-    """A callout is a box drawn with a border, its title inside it and before
-    its text, the text in columns inside it. A tabset shows its first pane
-    and hides the other, its tabs before the pane; a click on the last tab
-    shows that pane instead. Every column in them is a whole number of
-    cells long. Under `vertical-rl` "before" is to the right."""
-    fails, cell = [], m["cell"]
-    if len(m["callouts"]) != 1:
-        return [f"{where}: {len(m['callouts'])} callouts on the page, not 1"]
-    c = m["callouts"][0]
-    if not c["sides"]:
-        fails.append(f"{where}: the callout has no border on any side")
+def callout_kept(c, mark, cell, where, opened):
+    """One callout: a border drawn, its header and its title's text inside
+    it, the title before its text, the text in whole-cell columns inside it.
+    A collapsible one shows its header alone until its header is clicked."""
+    what = f"callout {mark} ({c['classes']})"
+    fails = []
+    if not any(width > 0 for width, _ in c["borders"].values()):
+        fails.append(f"{where}: {what} has no border on any side")
+    if c["header"] and not inside(c["header"], c["box"]):
+        fails.append(f"{where}: the header of {what}, y={c['header'][1]:.0f}..{c['header'][3]:.0f}, "
+                     f"leaves the box, y={c['box'][1]:.0f}..{c['box'][3]:.0f}")
     if not c["title"]:
-        fails.append(f"{where}: the callout has no title")
-    else:
-        text, l, t, r, b = c["title"]
-        L, T, R, B = c["box"]
-        if l < L - 0.5 or r > R + 0.5 or t < T - 0.5 or b > B + 0.5:
-            fails.append(f"{where}: the callout's title, x={l:.0f}..{r:.0f}, leaves the box, "
-                         f"x={L:.0f}..{R:.0f}")
-        if c["columns"] and l < max(col[2] for col in c["columns"]) - 0.5:
-            fails.append(f"{where}: the callout's title, x={l:.0f}..{r:.0f}, is not before "
-                         f"its text, which reaches x={max(col[2] for col in c['columns']):.0f}")
-    if c["header"]:
-        l, t, r, b = c["header"]
-        L, T, R, B = c["box"]
-        if l < L - 0.5 or r > R + 0.5 or t < T - 0.5 or b > B + 0.5:
-            fails.append(f"{where}: the callout's header, x={l:.0f}..{r:.0f} y={t:.0f}..{b:.0f}, "
-                         f"leaves the box, x={L:.0f}..{R:.0f} y={T:.0f}..{B:.0f}")
-    fails += columns_inside(c["columns"], c["box"], cell, "the callout", where)
-    if c["columns"] and "註" not in "".join(col[5] for col in c["columns"]):
-        fails.append(f"{where}: the callout's columns do not hold its text")
-    for moment, tabsets, open_, closed, mark in (("as the page opens", m["tabsets"], 0, 1, "甲"),
-                                                ("after a click on 乙", m.get("tabsetsAfter"), 1, 0,
-                                                 "乙")):
-        if not tabsets or len(tabsets) != 1:
-            fails.append(f"{where}: {len(tabsets or [])} tabsets {moment}, not 1")
+        fails.append(f"{where}: {what} has no title drawn")
+    elif not inside(c["title"][1:], c["box"]):
+        fails.append(f"{where}: the title of {what}, x={c['title'][1]:.0f}..{c['title'][3]:.0f}, "
+                     f"leaves the box, x={c['box'][0]:.0f}..{c['box'][2]:.0f}")
+    if c["collapsible"] and not opened:
+        if c["bodyShown"]:
+            fails.append(f"{where}: {what} is collapsible but shows its text before a click")
+        return fails
+    if not c["bodyShown"]:
+        return fails + [f"{where}: {what} does not show its text"
+                        + (" after a click on its header" if c["collapsible"] else "")]
+    fails += columns_inside(c["columns"], c["box"], cell, what, where)
+    if c["columns"]:
+        if f"框{mark}" not in "".join(col[5] for col in c["columns"]):
+            fails.append(f"{where}: the columns of {what} do not hold its text")
+        if c["title"] and not before(c["title"][1:], extent(c["columns"]), c["mode"]):
+            fails.append(f"{where}: the title of {what}, x={c['title'][1]:.0f}..{c['title'][3]:.0f}, "
+                         f"is not before its text under {c['mode']}")
+    return fails
+
+
+def tabset_kept(t, k, cell, where, moment):
+    """A tabset showing pane `k` and no other, its tabs before the frame
+    Quarto draws, the pane's columns inside that frame in whole cells."""
+    mark = PANES[k]
+    if t["tabs"] != list(PANES) or len(t["panes"]) != len(PANES):
+        return [f"{where}: {moment} the tabset has tabs {t['tabs']} and {len(t['panes'])} "
+                f"panes, not {', '.join(PANES)} and {len(PANES)}"]
+    shown = [i for i, p in enumerate(t["panes"]) if p["shown"]]
+    if shown != [k]:
+        return [f"{where}: {moment} the tabset shows panes {[PANES[i] for i in shown]}, "
+                f"not {mark} alone"]
+    if not t["frame"] or not t["frameSides"]:
+        return [f"{where}: {moment} the tabset's panes have no frame drawn"]
+    fails = columns_inside(t["panes"][k]["columns"], t["frame"], cell,
+                           f"the frame of pane {mark}", where)
+    if t["panes"][k]["columns"] and f"頁{mark}" not in "".join(
+            col[5] for col in t["panes"][k]["columns"]):
+        fails.append(f"{where}: {moment} the shown pane's columns do not hold pane {mark}")
+    if not t["nav"] or not before(t["nav"], t["frame"], t["mode"]):
+        fails.append(f"{where}: {moment} the tabs are not before the frame of pane {mark} "
+                     f"under {t['mode']}")
+    return fails
+
+
+def frames_kept(m, where):
+    """Every callout kept (callout_kept), before and after a click on each
+    collapsible one's header; the tabset kept (tabset_kept) as the page
+    opens with its first pane, and after a click on each other tab with
+    that tab's pane."""
+    fails, cell = [], m["cell"]
+    for phase, opened in (("callouts", False), ("calloutsOpened", True)):
+        if len(m[phase]) != len(CALLOUTS):
+            fails.append(f"{where}: {len(m[phase])} callouts on the page, not {len(CALLOUTS)}")
             continue
-        t = tabsets[0]
-        if t["tabs"] != ["甲", "乙"] or len(t["panes"]) != 2:
-            fails.append(f"{where}: {moment} the tabset has tabs {t['tabs']} and "
-                         f"{len(t['panes'])} panes, not 甲, 乙 and 2")
-            continue
-        shown, hidden = t["panes"][open_], t["panes"][closed]
-        if not shown["shown"] or hidden["shown"]:
-            fails.append(f"{where}: {moment} pane {mark} is "
-                         f"{'shown' if shown['shown'] else 'hidden'} and the other "
-                         f"{'shown' if hidden['shown'] else 'hidden'}")
-            continue
-        if not t["frame"] or not t["frameSides"]:
-            fails.append(f"{where}: {moment} the tabset's panes have no frame drawn")
-            continue
-        fails += columns_inside(shown["columns"], t["frame"], cell,
-                                f"the frame of pane {mark}", where)
-        if shown["columns"] and f"頁{mark}" not in "".join(col[5] for col in shown["columns"]):
-            fails.append(f"{where}: {moment} the shown pane's columns do not hold pane {mark}")
-        if not t["nav"] or t["nav"][0] < t["frame"][2] - 0.5:
-            fails.append(f"{where}: {moment} the tabs are not before the frame of pane {mark}, "
-                         f"x={t['frame'][0]:.0f}..{t['frame'][2]:.0f}")
+        for c, (_, _, mark) in zip(m[phase], CALLOUTS):
+            fails += callout_kept(c, mark, cell, where, opened)
+        # Quarto sets callouts 1.25rem apart, along the block axis.
+        for (a, (_, _, ma)), (b, (_, _, mb)) in zip(zip(m[phase], CALLOUTS),
+                                                    zip(m[phase][1:], CALLOUTS[1:])):
+            gap = (a["box"][0] - b["box"][2] if a["mode"] != "vertical-lr"
+                   else b["box"][0] - a["box"][2])
+            if gap < 1.25 * m["rem"] - 0.5:
+                fails.append(f"{where}: callouts {ma} and {mb} are {gap:.1f}px apart across "
+                             f"the columns, not 1.25rem ({1.25 * m['rem']:.1f}px)")
+    if len(m["tabsets"]) != 1:
+        return fails + [f"{where}: {len(m['tabsets'])} tabsets on the page, not 1"]
+    fails += tabset_kept(m["tabsets"][0], 0, cell, where, "as the page opens")
+    clicks = [(k, t) for _, k, t in m["tabClicks"]]
+    if [k for k, _ in clicks] != list(range(1, len(PANES))):
+        fails.append(f"{where}: tabs clicked {[k for k, _ in clicks]}, "
+                     f"not {list(range(1, len(PANES)))}")
+    for k, t in clicks:
+        fails += tabset_kept(t, k, cell, where, f"after a click on {PANES[k]}")
     if not fails:
-        m["gap"] = (f"a callout bordered on {', '.join(c['sides']).lower()}, its title before "
-                    f"its text; a tabset's two panes in turn, each in whole-cell columns "
-                    f"after its tabs")
+        modes = sorted({c["mode"] for c in m["callouts"]})
+        m["gap"] = (f"{len(CALLOUTS)} callouts under {', '.join(modes)}, each bordered, its "
+                    f"title before its text, the collapsible one opened by a click; a tabset's "
+                    f"{len(PANES)} panes in turn, each in whole-cell columns after its tabs")
     return fails
 
 
@@ -1252,8 +1320,11 @@ CASES = [
      [heading_drawn_once]),
     ("marks-together", TOGETHER, {}, (900, 700), ["Noto Sans SC"], [marks_together]),
     ("boxes-and-images", BOXED, {}, (900, 700), ["Noto Sans SC"], [boxes_keep_their_places]),
-    ("callout-and-tabset", FRAMED, {}, (900, 700), ["Noto Sans SC"], [frames_kept],
-     {"quarto": True}),
+    ("callouts", FRAMED, {}, (900, 700), ["Noto Sans SC"], [frames_kept], {"quarto": True}),
+    ("callouts-page", FRAMED, {"vertext-page": "true"}, (900, 700), ["Noto Sans SC"],
+     [frames_kept], {"quarto": True}),
+    ("callouts-lr", FRAMED, {"vertext-progression": "lr"}, (900, 700), ["Noto Sans SC"],
+     [frames_kept], {"quarto": True}),
     ("number-affixes", affixes, {}, (900, 700), ["Noto Sans SC"], [numbers_keep_affixes]),
     ("line-start", line_start, {}, (900, 700), ["Noto Sans SC"], [no_mark_starts_a_line]),
     ("line-end", line_end, {}, (900, 700), ["Noto Sans SC"], [no_mark_ends_a_line]),
@@ -1338,7 +1409,7 @@ def main():
             if not args.quarto:
                 fails.append(f"{name}: needs --quarto, a callout and a tabset are Quarto's")
                 continue
-            m = _ps.measure(browser, work, quarto_page(args.quarto, work, case, text, body,
+            m = _ps.measure(browser, work, quarto_page(args.quarto, work, case, text, meta, body,
                                                        options.get("stylesheet")),
                             window, kind)
         if "stylesheet" in options and not options.get("quarto"):
@@ -1395,10 +1466,12 @@ def main():
           "heading is drawn once, its hidden copy takes no more than its empty "
           "line, and a link to it reaches its column; a row of small boxes "
           "begins at the columns' head and follows on, an image in a sentence "
-          "stays in its column and a figure between the columns; a callout keeps "
-          "its border, its header and title inside it and before its text, and a "
-          "tabset its frame, showing one pane at a time and the other after a "
-          "click, each in whole-cell columns")
+          "stays in its column and a figure between the columns; in both modes "
+          "and both progressions every kind and appearance of callout keeps its "
+          "border, its header and title inside it and before its text, 1.25rem "
+          "from the next, a collapsible one opening on a click, and a tabset its "
+          "frame, showing each pane alone when its tab is clicked, all in "
+          "whole-cell columns inside their box")
     if args.firefox:
         print(f"      In Firefox a justified line's end is held to {GECKO_LINE_END:g} cell "
               f"more, its spaces to {GECKO_SPACES:g} cell more: Gecko misplaces a line "

@@ -1671,14 +1671,31 @@ nothing in the core may foreclose it.
   this rule taken out, 17 columns of callouts and 3 of tabs leave their
   box in page mode, in each browser.
 
+- **`page-geometry` measures every kind of callout, in both modes and
+  both progressions** (#160). The callout cases render, through `quarto
+  render`, the five kinds, the simple and minimal appearances, one Quarto
+  titles itself and a collapsible one, and a tabset of three panes: in
+  document mode, in page mode and under `vertical-lr`, each in Chrome 152
+  and Firefox 140. Each callout has a border, its header and its title's
+  text inside it, its title before its text across the columns (to the
+  right under `vertical-rl`, to the left under `vertical-lr`), its text in
+  whole-cell columns inside it, and stands 1.25rem from the next; the
+  collapsible one shows its header alone, and its text after a click on
+  the header. The tabset shows its first pane alone, then each other pane
+  alone after a click on its tab, its tabs before its frame and the
+  pane's columns inside it. A column not drawn, in a collapsed callout or
+  a hidden tab, is left out of the page's own counts. On main's filter
+  the cases are red for #162's and #163's defects in both browsers, and
+  for each one alone with only its rule taken out (the entries above). The full gate, 27 cases in each browser, is green.
+
 ## Not sealed
 
-- **A callout and a tabset are measured in one case each, Safari not at
-  all.** `page-geometry` checks a `.callout-note` with a title and a
-  two-pane tabset of prose, at one window, in document mode, under
-  `vertical-rl` (#156). A callout of another kind or style, one without a
-  title, a collapsible one, a tabset of more panes, page mode and
-  `vertical-lr` are not measured. Safari was not run for any of M24.
+- **Callouts and tabsets are measured at one window, and Safari not at
+  all.** `page-geometry` checks every kind and appearance of callout and a
+  three-pane tabset of prose, in both modes and both progressions, at
+  900x700, with Han text in each (#160). A callout or a tab holding code,
+  a table or an image, a callout nested in another, and Mongolian text in
+  them are not measured. Safari was not run for any of M24.
   A callout's accent bar is Quarto's `border-left`, so on a vertical page it
   stands at the box's left, the end of its reading, not its start. Inline
   formatting is still flattened: a span inside running text (the crew
