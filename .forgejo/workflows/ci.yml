@@ -51,6 +51,11 @@ jobs:
       # beside the zip, as the browser and the CJK faces are pinned by theirs.
       DART_VERSION: "3.13.2"
       DART_SHA256: "28951c9f6bcca005a73aa24cd5e11478dd6555f53e8e96a33ef4d868b6efa9eb"
+      # The version examples/test-extension.sh and examples/render.sh were last
+      # run with by hand, and the checksum is the one the release publishes in
+      # quarto-1.11.9-checksums.txt.
+      QUARTO_VERSION: "1.11.9"
+      QUARTO_SHA256: "9d037baa3b38ffac7217edca1d2e53760b0fab4d5749220740a32056e03a1530"
     steps:
       - uses: actions/checkout@v4
 
@@ -120,9 +125,9 @@ jobs:
       # hand-edited comments that made the copy read older than it was.
       #
       # examples/test-extension.sh already asserted this, and that assertion
-      # never ran: the script needs `quarto render`, which no runner here has,
-      # so the copies sat unequal with every gate green. The comparison needs
-      # nothing but diff, so it belongs where it will actually execute.
+      # never ran: the script needs `quarto render`, which no runner had until
+      # M31, so the copies sat unequal with every gate green. The comparison
+      # needs nothing but diff, and it fails before anything is rendered.
       #
       # Refresh the copy, never edit it:
       #   cp -R extensions/vertext extensions/vertext-theme/_extensions/
@@ -220,6 +225,58 @@ jobs:
           /tmp/vertext-shaping/bin/python tools/filter-golden.py
           /tmp/vertext-shaping/bin/python tools/filter-golden.py --prove
 
+      # The step above runs the filter under a shim of the three `quarto.*`
+      # calls, which covers the filter and nothing Quarto does itself: where
+      # `add_html_dependency` copies the font and the stylesheet, how a tabset
+      # or a callout reaches a filter as Quarto's own node, how the theme
+      # embeds the content extension. examples/test-extension.sh renders real
+      # documents with `quarto render` and checks the HTML, and until this
+      # step it ran only when someone fetched Quarto by hand. Pinned and
+      # cached like the Dart SDK: the key carries the checksum, so whatever it
+      # restores was written by a run whose download passed `sha256sum -c`.
+      - name: The pinned Quarto
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v4
+        with:
+          path: /opt/quarto
+          key: quarto-${{ env.QUARTO_VERSION }}-${{ env.QUARTO_SHA256 }}-linux-amd64
+
+      - name: Quarto renders the extension as the tests expect
+        if: ${{ !cancelled() }}
+        id: quarto-extension
+        run: |
+          if [ ! -x "/opt/quarto/quarto-$QUARTO_VERSION/bin/quarto" ]; then
+            curl -sSfL -o /tmp/quarto.tar.gz \
+              "https://github.com/quarto-dev/quarto-cli/releases/download/v$QUARTO_VERSION/quarto-$QUARTO_VERSION-linux-amd64.tar.gz"
+            if echo "$QUARTO_SHA256  /tmp/quarto.tar.gz" | sha256sum -c - > /tmp/quarto-checksum 2>&1; then
+              echo "note=downloaded, sha256sum -c: $(head -1 /tmp/quarto-checksum)" >> "$GITHUB_OUTPUT"
+              cat /tmp/quarto-checksum
+            else
+              echo "note=checksum mismatch: $(head -1 /tmp/quarto-checksum)" >> "$GITHUB_OUTPUT"
+              cat /tmp/quarto-checksum
+              exit 1
+            fi
+            mkdir -p /opt/quarto
+            tar -xzf /tmp/quarto.tar.gz -C /opt/quarto
+            rm -f /tmp/quarto.tar.gz
+          else
+            echo "note=restored from the cache keyed by the checksum" >> "$GITHUB_OUTPUT"
+          fi
+          export PATH="/opt/quarto/quarto-$QUARTO_VERSION/bin:$PATH"
+          quarto --version | tee /tmp/quarto-version
+          grep -qx "$QUARTO_VERSION" /tmp/quarto-version
+          sh examples/test-extension.sh
+
+      # The demo is what the README points a newcomer at. Its script was
+      # "read, not run" for months; rendering it here keeps it runnable.
+      - name: The demo renders
+        if: ${{ !cancelled() }}
+        id: quarto-demo
+        run: |
+          export PATH="/opt/quarto/quarto-$QUARTO_VERSION/bin:$PATH"
+          sh examples/render.sh
+          grep -q 'vertext-column' examples/quarto-demo.html
+
       # Everything above this line proves things about text. The gate below is
       # the first one that asks a browser, which is what readers use -- and it
       # is the step this repository spent the longest not having, because
@@ -300,6 +357,18 @@ jobs:
         run: |
           cargo build --release -p vertext-cli
           python3 tools/progression-scroll.py --chrome /opt/chrome/chrome-linux64/chrome
+
+      # A page and a book's chapter through Quarto and vertext-theme, at three
+      # window heights: the TOC strip stands under the text, not at the
+      # window's bottom. It ran only where Quarto was installed by hand, as
+      # test-extension.sh did; it uses the Quarto unpacked above.
+      - name: The theme's TOC stands under the text at any window height
+        if: ${{ !cancelled() }}
+        id: theme-geometry
+        run: |
+          cargo build --release -p vertext-cli
+          python3 tools/theme-geometry.py --chrome /opt/chrome/chrome-linux64/chrome \
+            --quarto "/opt/quarto/quarto-$QUARTO_VERSION/bin/quarto"
 
       # What CLReq asks of a page that only a browser with a real CJK face can
       # answer: whether a column is a whole number of characters long, and

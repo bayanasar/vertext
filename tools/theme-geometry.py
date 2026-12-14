@@ -15,8 +15,7 @@ strip. At each size the strip must begin under the text's last column, no
 further than CLEARANCE below it, and end inside the window; where the window
 has room, a column must keep its whole measure.
 
-Quarto is not on the CI runners, so this runs where Quarto is, as
-`examples/test-extension.sh` does.
+CI runs it with the Quarto it pins, after `examples/test-extension.sh`.
 
 Usage
 -----

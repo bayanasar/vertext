@@ -1594,10 +1594,25 @@ nothing in the core may foreclose it.
   extension a copy of `extensions/vertext` identical byte for byte, and
   the demo rendered through the binary into vertext's columns.
 
+- **CI renders with Quarto** (#155). `examples/test-extension.sh`,
+  `examples/render.sh` and `theme-geometry` need `quarto render`, and the
+  CI image has no Quarto, so all three ran only where someone had fetched
+  it by hand. CI now fetches Quarto 1.11.9, checks the tarball against
+  the sha256 the release publishes (`9d037baa…1530`, the same as the copy
+  these were last run with), and caches it under a key that carries the
+  checksum, as it does the Dart SDK. Run inside the CI image as the
+  steps are written: the extension test passed its 126 checks and the
+  nav-toggle logic's 7 cases, in 25s with the build, the
+  demo rendered, and `theme-geometry` gave the numbers it gives on this
+  host. Red with one assertion of the extension test changed to markup no
+  page has, and `theme-geometry` red in 4 with the theme's stylesheet
+  from before #127, a gap of 496 to 1284px, as recorded when it was
+  written.
+
 ## Not sealed
 
 - **Callouts and tabsets are measured by hand, in Chrome only.** They are
-  Quarto's nodes and need Quarto, which CI does not have; `test-extension.sh`
+  Quarto's nodes and need Quarto; `test-extension.sh`, now in CI,
   checks their HTML, not where a browser puts them. Safari was not run for
   any of M24.
   A callout's accent bar is Quarto's `border-left`, so on a vertical page it
