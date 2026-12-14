@@ -239,8 +239,9 @@ local TOC_ANCHOR_RULES = [[
     white-space: nowrap;
   }]]
 
--- Quarto builds a callout for a horizontal page and styles it in physical
--- terms. Both modes turn the page vertical, so both carry this.
+-- Quarto builds a callout and a tabset for a horizontal page and styles them
+-- in physical terms, and the columns inside them are as long as a page's.
+-- Both modes turn the page vertical, so both carry this.
 local QUARTO_BOX_RULES = [[
   /* Quarto's callout header: `margin-bottom: -0.2em` draws the body up under
      it, `padding-top: .2em` spaces its text from the top edge, and
@@ -281,6 +282,21 @@ local QUARTO_BOX_RULES = [[
     margin-top: 0;
     margin-bottom: 0;
     margin-block: .5em -0.4em;
+  }
+  /* A column is as long as the window allows (`--vertext-column-height`),
+     which is right on the page and too long in a box shorter than the page:
+     in page mode a callout's text ran 50px past its bottom edge and a tab's
+     past its frame. In a callout or a tab the column takes the strip's own
+     height when that is shorter, rounded down to the cell as the page's is
+     (CLReq 7.1.1.5). The strip is as tall as the box's text area. */
+  @supports (height: round(down, 10px, 3px)) {
+    body .callout .vertext-column, body .tab-pane .vertext-column {
+      height: round(down,
+        min(var(--vertext-column-height,
+                calc(var(--vertext-column-chars, 34) * var(--vertext-cell, 18px))),
+            100%),
+        var(--vertext-cell, 18px));
+    }
   }]]
 
 -- A mode's stylesheet with its writing mode and the shared rules filled in.

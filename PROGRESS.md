@@ -1657,6 +1657,20 @@ nothing in the core may foreclose it.
   `margin-block`. Measured by the callout cases of the entry after next,
   red before this, green after.
 
+- **A column in a callout or a tab is no longer than the box** (#163). A
+  column is as long as the window allows, rounded down to the cell, which
+  fits the page and not a box shorter than the page. In document mode at
+  900x700 that was 342px and fit by chance; in page mode 504px, and every
+  callout's text ran past its bottom edge (y=56..560 in 47..510 in Chrome
+  152, 56..614 in 47..555 in Firefox 140) and every tab's past its frame.
+  In a callout or a tab the column now takes the strip's height when that
+  is shorter, rounded down to the cell as the page's is (CLReq 7.1.1.5):
+  486px in a default callout and 450px in a tab in page mode, 342px in a
+  callout and 306px in a tab in document mode, where the tab's had run 7px
+  past the pane. Measured by the callout cases of the next entry: with
+  this rule taken out, 17 columns of callouts and 3 of tabs leave their
+  box in page mode, in each browser.
+
 ## Not sealed
 
 - **A callout and a tabset are measured in one case each, Safari not at
