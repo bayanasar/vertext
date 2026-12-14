@@ -861,6 +861,107 @@ def note_style_problems(pandoc):
     return fails
 
 
+# Links, emphases and spans in every place text is set (#167): a heading, a
+# paragraph, a list item, a table cell and an English paragraph that goes
+# horizontal; a link around a formula; a subscript and a superscript inside
+# a Latin word; and a link with an id.
+RANGED = """---
+vertext: true
+---
+
+# 見[鑑真](https://example.com/h){#h-jz}的標題
+
+山川异域，**风月同天**。寄诸佛子，*共结来缘*。見[鑑真](https://example.com/jianzhen "渡海"){#jz .person}東渡，[所司]{.role}在此。H~2~O 與 x^2^。連結裏的公式[設 $x$ 為](https://example.com/m)。又 a*b*c[def g](https://example.com/dg)。
+
+- 列表裏的[連結](https://example.com/li)與**加粗**。
+
+| 名 | 說明 |
+|---|---|
+| [甲](https://example.com/a) | *乙* |
+
+An English paragraph with a [link](https://example.com/en) and **bold** words in it.
+"""
+
+# Each element the page must hold, as its opening tag and the text inside it
+# with the markup taken out.
+RANGED_WANT = [
+    ('<a href="https://example.com/h" id="h-jz">', "鑑真"),
+    ("<strong>", "风月同天"),
+    ("<em>", "共结来缘"),
+    ('<a href="https://example.com/jianzhen" id="jz" class="person" title="渡海">', "鑑真"),
+    ('<span class="role">', "所司"),
+    ("<sub>", "2"),
+    ("<sup>", "2"),
+    ('<a href="https://example.com/m">', "設\\(x\\)為"),
+    # An emphasis inside a Latin word with a link opened after it in the word
+    # that runs on past it: both take the word, in the order they were written.
+    ("<em>", "abcdef"),
+    ('<a href="https://example.com/dg">', "abcdef"),
+    ('<a href="https://example.com/li">', "連結"),
+    ("<strong>", "加粗"),
+    ('<a href="https://example.com/a">', "甲"),
+    ("<em>", "乙"),
+    ('<a href="https://example.com/en">', "link"),
+    ("<strong>", "bold"),
+]
+
+
+def ranges_problems(pandoc):
+    """Every link, emphasis and span comes back as itself, around its text.
+
+    The filter flattened each paragraph with `stringify`, which keeps a link's
+    words and drops its target: a vertical page had no link a reader could
+    follow, no emphasis and no span's classes, and nothing showed they had
+    been there (#167). Now each crosses the wire as a pair of marks around its
+    text and the filter builds it again around what came out between them, so
+    the page must hold each element, in order, around its own text, with no
+    mark left over, and the text a reader copies must be the text written.
+    """
+    html, stderr = render(pandoc, RANGED, extra=["--mathjax"])
+    if stderr.strip():
+        return [f"ranges: the filter complained\n     {stderr.strip()[:200]}"]
+    if "data-column-advance" not in html:
+        return ["ranges: no strip was rendered, so nothing below was tested"]
+    fails = []
+    text = re.sub(r'<(div|section)\b[^>]*class="vertext-toc-anchor"[^>]*>.*?</\1>', "",
+                  html, flags=re.S)
+    left = sum(text.count(chr(c)) for c in range(0xE00F, 0xE013))
+    if left:
+        fails.append(f"ranges: {left} range marks left on the page")
+    # Each element in order, with the text up to its matching close.
+    found, at = [], 0
+    for tag, want in RANGED_WANT:
+        start = text.find(tag, at)
+        if start < 0:
+            fails.append(f"ranges: no {tag} after the ones before it")
+            continue
+        name = re.match(r"<(\w+)", tag).group(1)
+        depth, i = 0, start
+        for m in re.finditer(rf"<(/?){name}\b[^>]*>", text[start:]):
+            depth += -1 if m.group(1) else 1
+            if depth == 0:
+                i = start + m.end()
+                break
+        inner = re.sub(r"<[^>]+>|\s", "", text[start + len(tag):i - len(f"</{name}>")])
+        if inner != want:
+            fails.append(f"ranges: {tag} holds {inner!r}, not {want!r}")
+        found.append(tag)
+        at = start + len(tag)
+    # Once on the whole page: the heading's hidden copy for the table of
+    # contents keeps the link but not its id.
+    for anchor in ("jz", "h-jz"):
+        if html.count(f'id="{anchor}"') != 1:
+            fails.append(f'ranges: id="{anchor}" is on the page '
+                         f'{html.count(f"id={chr(34)}{anchor}{chr(34)}")} times, not once')
+    # Copied, the column reads as written.
+    plain = re.sub(r"<[^>]+>", "", text)
+    for line in ["山川异域，风月同天。寄诸佛子，共结来缘。見鑑真東渡，所司在此。",
+                 "列表裏的連結與加粗。", "An English paragraph with a link and bold words in it."]:
+        if line not in re.sub(r"\s+(?=[^A-Za-z])|(?<=[^A-Za-z])\s+", "", plain) and line not in plain:
+            fails.append(f"ranges: the page does not read {line!r}")
+    return fails
+
+
 def render(pandoc, document, path_extra=None, filter_copy=None, extra=(),
            after=()):
     """pandoc -> the real filter -> the wire -> the binary. Returns (html, stderr).
@@ -892,7 +993,52 @@ def spans_of(html):
     return [htmllib.unescape(m) for m in SPAN.findall(html)]
 
 
-def with_stub(pandoc, script, filter_copy=None):
+# A binary from before the range marks (#167), made from this one: it is
+# handed each mark as a private character it has no meaning for, sets it in a
+# slot as such a binary does, and hands it back.
+BEFORE_RANGES = """#!@PYTHON@
+import subprocess, sys
+marks = {chr(0xE00F + k): chr(0xF8F0 + k) for k in range(4)}
+text = sys.stdin.read()
+for mark, other in marks.items():
+    text = text.replace(mark, other)
+out = subprocess.run(["@BINARY@", *sys.argv[1:]], input=text, capture_output=True,
+                     text=True).stdout
+for mark, other in marks.items():
+    out = out.replace(other, mark)
+sys.stdout.write(out)
+"""
+
+
+def before_ranges_problems(pandoc):
+    """A binary that does not know the range marks leaves the text whole.
+
+    Two builds of one pre-release accept each other, so this filter can meet
+    a dev binary from before the marks. That binary sets each mark in a slot
+    of its own, and an element built around them opened in one slot and
+    closed in another: `<span class="vertext-neutral"><strong></span>`.
+    """
+    script = (BEFORE_RANGES.replace("@PYTHON@", sys.executable)
+              .replace("@BINARY@", str(BINARY)))
+    html, stderr = with_stub(pandoc, script, document=RANGED)
+    fails = []
+    if "data-column-advance" not in html:
+        return ["before ranges: no strip was rendered, so nothing below was tested"]
+    if "links, emphases and spans" not in stderr:
+        fails.append("before ranges: the filter said nothing about the marks it lost")
+    # A formula's box holds pandoc's own markup for it, which is not torn.
+    torn = re.findall(r'<span class="vertext-(?!math")[\w-]+"><(?:a|strong|em|span|sub|sup)\b',
+                      html)
+    if torn:
+        fails.append(f"before ranges: {len(torn)} elements open inside a slot and close "
+                     f"in another")
+    left = sum(html.count(chr(c)) for c in range(0xE00F, 0xE013))
+    if left:
+        fails.append(f"before ranges: {left} range marks left on the page")
+    return fails
+
+
+def with_stub(pandoc, script, filter_copy=None, document=None):
     """Render with a fake `vertext` first on PATH. Returns (html, stderr).
 
     The handshake's whole job is to refuse a binary that does not speak this
@@ -904,7 +1050,7 @@ def with_stub(pandoc, script, filter_copy=None):
         stub = directory / "vertext"
         stub.write_text(script)
         stub.chmod(0o755)
-        return render(pandoc, STRUCTURE,
+        return render(pandoc, document or STRUCTURE,
                       path_extra=f"{directory}{os.pathsep}{os.environ['PATH']}",
                       filter_copy=filter_copy)
     finally:
@@ -1103,6 +1249,8 @@ def main():
                          f"no longer true, so a wire marker did not arrive")
 
     fails += math_problems(args.pandoc)
+    fails += ranges_problems(args.pandoc)
+    fails += before_ranges_problems(args.pandoc)
     fails += notes_problems(args.pandoc)
     fails += cites_problems(args.pandoc)
     fails += note_style_problems(args.pandoc)
@@ -1151,6 +1299,10 @@ def main():
           f"list, ordered list, code.")
     print(f"      {len(MATH_INLINE)} inline and {len(MATH_DISPLAY)} display "
           f"formulas come back as formulas, in order, each in its place.")
+    print(f"      {len(RANGED_WANT)} links, emphases and spans come back around their own "
+          f"text, in a heading, a paragraph, a list item, a table cell and an English "
+          f"paragraph, with no range mark left on the page; through a binary from "
+          f"before the marks, the text alone, with a warning;")
     print(f"      {len(NOTES_TEXTS)} footnotes keep their mark in the column and "
           f"their text at the end, once each.")
     print(f"      {CITATIONS} citations reach citeproc, each boxed in its column, "

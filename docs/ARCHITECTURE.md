@@ -190,6 +190,8 @@ marker":
 | U+E00C | ordered list item |
 | U+E00D | where one formula, footnote or citation goes (not a mode: it stands inside a segment) |
 | U+E00E | display formula (its segment holds one U+E00D) |
+| U+E00F, U+E010 | where a link, an emphasis or a span opens and closes (not modes: they stand inside a segment, around the text they hold) |
+| U+E011, U+E012 | in what comes back: the open ranges stop at the end of a column and go on at the start of the next |
 
 A formula never crosses the wire, and neither does a footnote or a citation.
 The filter keeps each as the document's own node, Math, Note or Cite, and
@@ -205,6 +207,20 @@ box in the column. Either way its `{#eq-…}` label is one place with it and
 comes back beside it, where crossref looks. If the places that come
 back are not the ones that went in, the block is left horizontal rather than
 filled wrongly.
+
+A link, an emphasis, a strong emphasis, a span, an underline, a strikeout,
+small caps, a superscript and a subscript cross the same way (#167): the
+filter keeps each node and sends a U+E00F before its text and a U+E010 after.
+The layout never sees them; the binary writes them back where they stood
+among the slots, around whole slots where it can, inside one slot's text
+where the range covers part of a Latin word, and around the whole run where
+it covers part of a bichig word, which a closing tag in its middle would
+break. Elements nest, so a range never crosses another or a column: where
+one closes under another, the ones above it stop and go on after, and at the
+end of a column every open range stops (U+E011) and goes on in the next
+(U+E012). The filter builds each piece again as its node, the pieces after
+the first without the id. If the marks that come back do not pair, it drops
+them and keeps the text.
 
 Two consequences the code enforces:
 

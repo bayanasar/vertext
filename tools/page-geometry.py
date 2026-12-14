@@ -87,10 +87,12 @@ Promise.all([document.fonts.ready,
   // and so is a column not drawn: in a collapsed callout or a hidden tab.
   const columns = [...document.querySelectorAll('.vertext-column:not(.vertext-column-heading)')]
     .filter(c => c.textContent.trim() && c.getClientRects().length);
-  // A column's slots in order: its children, and the slots inside a span
-  // that keeps a box and its marks on one line.
-  const slotsOf = c => [...c.children]
-    .flatMap(e => e.classList.contains('vertext-nobreak') ? [...e.children] : [e]);
+  // A column's slots in order: its children, and the slots inside what wraps
+  // them, a span that keeps a box and its marks on one line or a link, an
+  // emphasis or a span the document set (#167). A slot is a span with a
+  // `vertext-` class of its kind; what is inside a slot is its own.
+  const isSlot = e => [...e.classList].some(k => k.startsWith('vertext-') && k !== 'vertext-nobreak');
+  const slotsOf = c => [...c.children].flatMap(e => isSlot(e) ? [e] : slotsOf(e));
   // What a reader who selects a whole column and copies it gets.
   const copied = c => {
     const range = document.createRange();
@@ -284,6 +286,37 @@ Promise.all([document.fonts.ready,
         ({ shown: shown(p), box: box(p), columns: shown(p) ? columnsIn(p) : [] })),
     };
   };
+  // Links, emphases and spans set in a column (#167): each one's tag, target
+  // and text; whether every slot it holds, or the slot that holds it, lies
+  // in its column; whether a click
+  // at the middle of its first slot lands on it; and whether each slot that
+  // is an inline-block, which a text decoration does not reach into, draws
+  // the element's own decoration.
+  result.ranges = [...document.querySelectorAll(
+    '.vertext-column :is(a, strong, em, sub, sup, span.role)')].map(e => {
+    const column = e.closest('.vertext-column').getBoundingClientRect();
+    // An element inside one slot's text, a subscript in a Latin word, is
+    // measured by its slot: the browser raises a superscript past the slot.
+    const held = slotsOf(e);
+    const slot = e.parentElement.closest('[class^="vertext-"]:not(.vertext-column)');
+    const boxes = (held.length ? held : [slot && isSlot(slot) ? slot : e])
+      .map(x => x.getBoundingClientRect());
+    const first = (held.length ? held[0] : e).getBoundingClientRect();
+    const hit = first && document.elementFromPoint((first.left + first.right) / 2,
+                                                   (first.top + first.bottom) / 2);
+    const line = getComputedStyle(e).textDecorationLine;
+    return {
+      tag: e.tagName.toLowerCase(), href: e.getAttribute('href'), text: e.textContent,
+      inside: boxes.every(r => r.left >= column.left - 0.5 && r.right <= column.right + 0.5
+        && r.top >= column.top - 0.5 && r.bottom <= column.bottom + 0.5),
+      hit: !!hit && e.contains(hit),
+      line,
+      undecorated: [...e.querySelectorAll('*')]
+        .filter(x => getComputedStyle(x).display === 'inline-block'
+                && getComputedStyle(x).textDecorationLine !== line)
+        .map(x => x.textContent),
+    };
+  });
   // Tables (#164): each one's writing mode and box, and each cell's box, its
   // place (row, then cell within the row), the columns of its text, and the
   // length its text needs: its longest column with the cell's padding and
@@ -1383,6 +1416,44 @@ def tables_kept(mode, count):
     return check
 
 
+# A paragraph of Han with a link, an emphasis, a strong emphasis, a span with
+# a class, and a subscript and a superscript inside Latin words (#167).
+RANGED = ("山川异域，**风月同天**。寄诸佛子，*共结来缘*。見[鑑真 Jianzhen](https://example.com/jianzhen)"
+          "東渡，[所司]{.role}在此。[**Ganjin**](https://example.com/ganjin)。H~2~O 與 x^2^。"
+          + PROSE[:40])
+RANGED_WANT = [("strong", "风月同天", None), ("em", "共结来缘", None),
+               ("a", "鑑真 Jianzhen", "https://example.com/jianzhen"), ("span", "所司", None),
+               ("a", "Ganjin", "https://example.com/ganjin"), ("strong", "Ganjin", None),
+               ("sub", "2", None), ("sup", "2", None)]
+# The same in bichig under `vertical-lr`: a link around a word, and a strong
+# emphasis around part of one, which takes the whole word so the word stays
+# joined.
+RANGED_BICHIG = ("ᠮᠣᠩᠭᠣᠯ [ᠪᠢᠴᠢᠭ](https://example.com/bichig) **ᠮᠣᠩ**ᠭᠣᠯ ᠪᠢᠴᠢᠭ " + BICHIG[:60])
+RANGED_BICHIG_WANT = [("a", "ᠪᠢᠴᠢᠭ", "https://example.com/bichig"), ("strong", "ᠮᠣᠩᠭᠣᠯ", None)]
+
+
+def ranges_kept(want):
+    """Each element of `want`, (tag, text, target), on the page in order, with
+    its text and target, every box it draws inside its column, and a click
+    at its middle landing on it (#167)."""
+    def check(m, where):
+        got = [(r["tag"], r["text"], r["href"]) for r in m["ranges"]]
+        if got != want:
+            return [f"{where}: the links, emphases and spans are {got}, not {want}"]
+        fails = []
+        for r in m["ranges"]:
+            if not r["inside"]:
+                fails.append(f"{where}: <{r['tag']}> `{r['text']}` holds a slot outside its column")
+            if r["undecorated"]:
+                fails.append(f"{where}: <{r['tag']}> `{r['text']}` is drawn with "
+                             f"`{r['line']}` but not over {r['undecorated']}")
+            if not r["hit"]:
+                fails.append(f"{where}: a click at the middle of <{r['tag']}> `{r['text']}` "
+                             f"does not land on it")
+        return fails
+    return check
+
+
 def frames_kept(mode):
     """Every callout kept (callout_kept), before and after a click on each
     collapsible one's header; the tabset kept (tabset_kept) as the page
@@ -1458,6 +1529,11 @@ CASES = [
      [frames_kept("vertical-rl"), tables_kept("vertical-rl", 1)], {"quarto": True}),
     ("callouts-lr", FRAMED, {"vertext-progression": "lr"}, (900, 700), ["Noto Sans SC"],
      [frames_kept("vertical-lr"), tables_kept("vertical-lr", 1)], {"quarto": True}),
+    ("ranges", RANGED, {}, (900, 700), ["Noto Sans SC"], [whole_cells, ranges_kept(RANGED_WANT)]),
+    ("ranges-quarto", RANGED, {}, (900, 700), ["Noto Sans SC"],
+     [whole_cells, ranges_kept(RANGED_WANT)], {"quarto": True}),
+    ("ranges-bichig", RANGED_BICHIG, {"vertext-progression": "lr"}, (900, 700),
+     ["Noto Sans SC", "Vertext Noto Sans Mongolian"], [ranges_kept(RANGED_BICHIG_WANT)]),
     ("tables", TABLED, {}, (900, 700), ["Noto Sans SC"], [tables_kept("vertical-rl", 1)]),
     ("tables-page", TABLED, {"vertext-page": "true"}, (900, 700), ["Noto Sans SC"],
      [tables_kept("vertical-rl", 1)]),

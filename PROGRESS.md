@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-14
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167)
 <!-- /progress -->
 
 ## What this is
@@ -1732,7 +1732,60 @@ nothing in the core may foreclose it.
   main's stylesheet all six cases are red in Firefox and green in Chrome;
   with this, green in both.
 
+- **Links, emphases and spans stay what they are on a vertical page**
+  (#167). The filter flattened a paragraph with `stringify`, which keeps a
+  link's words and drops its target: a vertical column had no link to
+  click, no emphasis, no span's classes, and nothing on the page showed
+  they had been there. Now a link, an emphasis, a strong emphasis, a span,
+  an underline, a strikeout, small caps, a superscript and a subscript
+  cross the wire as a pair of marks around their text (U+E00F, U+E010).
+  The binary writes them back among the slots and the filter builds each
+  element again around what lies between them, so the element holds
+  exactly its slots. One that covers part of a Latin word stays inside the
+  word's slot (`H~2~O`); one that covers part of a bichig word takes the
+  whole word, which a tag in its middle would break; one that runs into the
+  next column is cut at the column's end (U+E011, U+E012), and the pieces
+  after the first lose the id, as does a link or a span in a heading's
+  hidden copy for the table of contents. Code reads no marks. A Latin word and a bichig run are
+  inline-blocks, which a text decoration does not reach into, so a link
+  over one showed no underline in either browser: they now take the
+  decoration of what holds them, through any emphasis between. `filter-golden`
+  checks sixteen elements in a heading, a paragraph, a list item, a table
+  cell and an English paragraph, each around its own text, with no mark
+  left, and a binary from before the marks; `page-geometry`
+  checks a Han paragraph through pandoc and through Quarto and a bichig one
+  under `vertical-lr`: each element present, its slots in its column, a
+  click at its middle landing on it, and its decoration over each
+  inline-block inside it. Both are red on the filter before this, in
+  Chrome 152 and Firefox 140; without the decoration rule the links over a
+  Latin word and a bichig run are red, and with it reaching one level only,
+  the link around a strong emphasis around a Latin word. The filter's reserved range grows
+  to 19; the wire version does not change, since a 0.5.0 binary is refused
+  by the version handshake already, and a dev binary from before this is
+  caught by its output (see Not sealed).
+
 ## Not sealed
+
+- **Inline code is still flattened in a vertical column, and a range is
+  only kept, not restyled** (#167). `` `x` `` arrives as its text. A
+  superscript or a subscript is raised by the browser, which makes its
+  line taller: measured, a column with `H~2~O` in it stood further from
+  the next than CLReq's usual gap, and moving it without the extra height
+  pulled its line too close; `page-geometry` does not hold such a
+  paragraph to the gap. A superscript in a Latin word at a column's head
+  reaches 4px above the column on a Quarto page in Chrome 152, where the
+  browser raises it; the gate measures the word's slot, not the raised
+  figure. A partial emphasis in a Latin word followed in the same word
+  by a link that runs on past it takes the whole word, as the link does:
+  the filter takes the ranges in the order their marks come back, and in
+  the word the emphasis would come second. A link or emphasis broken across two columns is two
+  elements, and only the first keeps the id. Two `0.6.0-dev` builds accept
+  each other by design, so a dev binary from before this is not refused:
+  it sets each mark in a slot of its own, and an element built around them
+  opened in one slot and closed in another. The filter now finds a slot
+  holding nothing but a mark, warns, and keeps the text alone, with an
+  empty slot where each mark stood; `filter-golden` runs such a binary.
+  Safari was not run.
 
 - **Callouts and tabsets are measured at one window, and Safari not at
   all.** `page-geometry` checks every kind and appearance of callout and a
@@ -1742,9 +1795,7 @@ nothing in the core may foreclose it.
   not measured. The cap on a column in a box without `round()` was not run
   in a browser that lacks it. Safari was not run for any of M24. A
   callout's accent bar takes Quarto's default colours, not a document's
-  own `$callout-color-*` (#159). Inline formatting is still flattened: a
-  span inside running text (the crew page's `所司` label), emphasis and
-  links lose their markup. The docs site's crew cards need their
+  own `$callout-color-*` (#159). The docs site's crew cards need their
   stylesheet in logical properties to look right vertically; that change
   is the site's, after it takes 0.5.0.
 

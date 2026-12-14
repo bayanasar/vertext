@@ -214,15 +214,16 @@ so structure only crosses the boundary where the wire protocol carries it:
 | A labelled formula (`$$…$$ {#eq-x}`) | Under Quarto, numbered and the target of its references, in a paragraph, a list item, a quote or a table cell |
 | A box: a Div with a class (`::: {.card}`, or `<div class="card">` with blank lines around its content) | Kept, with its id, classes and attributes, and its blocks laid out inside it, so the vertical page has the boxes the horizontal one has and one stylesheet serves both. Write that stylesheet in logical properties (`max-inline-size`, `margin-block-end`): `max-width` on a vertical page limits the columns' advance, not their length. A Div with no class is poured into the running text |
 | `<p class="x">…</p>`, `<h1>`–`<h6>` written as tags | Read as the paragraph or heading they are: a `<p>` becomes a box with its classes, an `<hN>` a heading |
-| A paragraph of nothing but spans (`<span class="name">…</span> <span class="role">…</span>`, a row of tags) | One small box per span, with its classes, set one after another down the column. A span inside running text is flattened like emphasis |
+| A paragraph of nothing but spans (`<span class="name">…</span> <span class="role">…</span>`, a row of tags) | One small box per span, with its classes, set one after another down the column. A span inside running text keeps its classes, like emphasis |
 | A block holding any other raw HTML (a rendered listing, a plot) | Passed through whole and set horizontally, markdown inside it included |
 | Images (`![alt](a.png)`) | One in a sentence is a box in its column, like an inline formula, no longer than the column. One on its own, or a numbered figure (`{#fig-a}`), is passed to pandoc whole and set between the columns with its caption |
 | Callouts (`::: {.callout-note}`), tabsets (`::: {.panel-tabset}`) | Kept as Quarto's own: the frame, the title and the tabs are Quarto's, and the text inside is laid out in columns. The title and a tab's name are set by the browser in the page's writing mode |
-| Emphasis, links | **Flattened to their text.** The markup is lost |
+| Emphasis, strong emphasis, links, spans (`[…]{.x}`), underline, strikeout, small caps, super- and subscripts | Kept, around their own text, in a paragraph, a heading, a list item and a table cell: a link can be clicked and keeps its target, title and classes. One that covers part of a bichig word takes the whole word, so the word stays joined. One that runs on into the next column is two elements, and only the first keeps the id |
+| Inline code (`` `x` ``) in a vertical column | **Flattened to its text.** The markup is lost |
 | A list nested inside a list item | Flattened into that item's text |
 | Mongolian inside a code strip | **Rendered in the monospace face, so its letters stay isolated instead of joining** |
 
-The last three rows are real limitations, not rounding errors: `*emphasis*`
+The last three rows are real limitations, not rounding errors: `` `code` ``
 arrives as the bare word, and bichig inside a code strip keeps the monospace
 face deliberately — a family change mid-line would break the column alignment
 that is the reason code is set in monospace at all. The cost is that those

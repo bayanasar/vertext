@@ -6,7 +6,7 @@
 //! strings out.
 
 use vertext_core::{
-    is_mongolian, layout_text, layout_with_source_map, prefers_horizontal, HorizontalKind,
+    is_mongolian, layout_with_source_map, prefers_horizontal, HorizontalKind,
     Layout, LayoutConfig, Progression, Slot, SourceMap,
 };
 
@@ -62,13 +62,34 @@ pub const MATH_SLOT: char = '\u{E00D}';
 /// A display formula: a segment of its own, set as a horizontal block. Its
 /// text is the [`MATH_SLOT`] the filter fills.
 pub const MODE_MATH_DISPLAY: char = '\u{E00E}';
+/// Where a range of the text the filter keeps opens: a link, an emphasis, a
+/// span with classes (#167). Like a formula's place it stands inside a
+/// segment and opens no mode, and the element itself never crosses the wire:
+/// the filter keeps it and puts it back around what comes out between this
+/// and its [`RANGE_CLOSE`]. The ranges nest as the document's inlines do.
+///
+/// A range is laid out by the slots it covers. One that begins or ends inside
+/// a slot (part of a Latin word, of a bichig run) takes the whole slot, and
+/// one that begins or ends inside a group of slots kept on one line takes the
+/// whole group, so a word is never cut and a line edge is never lost.
+pub const RANGE_OPEN: char = '\u{E00F}';
+/// Where the innermost open range closes.
+pub const RANGE_CLOSE: char = '\u{E010}';
+/// Closes the innermost open range for now: the filter ends the element it
+/// is building there and keeps it to open again at the next
+/// [`RANGE_RESUME`]. The renderer writes it where a range runs on past an
+/// element it cannot contain (the end of a column) or past the end of one it
+/// is inside, so the page stays well formed; the filter never sends it.
+pub const RANGE_SUSPEND: char = '\u{E011}';
+/// Opens again the range last suspended, as a new piece of the same element.
+pub const RANGE_RESUME: char = '\u{E012}';
 /// One past the last reserved codepoint — exclusive, like every other Rust
 /// upper bound. The filter strips `MODE_CODE ..RESERVED_END` from author
 /// text; keep the two in step. `vertext.lua` expresses the same bound as
 /// `MODE_CODE_POINT + RESERVED_COUNT`, and
 /// `the_reserved_range_ends_where_the_filter_stops_stripping` pins them to
 /// each other.
-pub const RESERVED_END: u32 = 0xE00F;
+pub const RESERVED_END: u32 = 0xE013;
 
 /// The marker introducing a heading of `level` (clamped to 1–6).
 pub fn heading_marker(level: u8) -> char {
@@ -185,7 +206,7 @@ impl Mode {
             Mode::MathDisplay => BlockKind::MathDisplay,
             Mode::Code => BlockKind::Horizontal(HorizontalKind::Code),
             Mode::Prose | Mode::Heading(_) | Mode::ListItem { .. } => {
-                if prefers_horizontal(text) {
+                if prefers_horizontal(&without_ranges(text)) {
                     BlockKind::Horizontal(HorizontalKind::Prose)
                 } else {
                     BlockKind::Vertical
@@ -329,13 +350,24 @@ pub fn render_document(input: &str, options: RenderOptions) -> String {
                 escape(trimmed))),
             BlockKind::Horizontal(kind) => render_horizontal(&mut html, trimmed, kind, mode),
             BlockKind::Vertical => {
-                let layout = layout_text(trimmed, &mode.config(options.progression));
+                // Code reads no marks: the filter sends none in it, and one an
+                // author typed there is text, as `strip_layout` sets it.
+                let (text, mut ranges) = if mode == Mode::Code {
+                    (trimmed.to_owned(), Ranges::take("").1)
+                } else {
+                    Ranges::take(trimmed)
+                };
+                let (layout, map) = layout_with_source_map(&text, &mode.config(options.progression));
                 let column_class = mode.column_class();
-                for column in &layout.columns {
+                for (index, column) in layout.columns.iter().enumerate() {
                     html.push_str(&format!("<div class=\"{column_class}\">"));
-                    render_slots(&mut html, &column.slots, mode != Mode::Code);
+                    ranges.resume(&mut html);
+                    render_slots(&mut html, &column.slots, mode != Mode::Code,
+                                 &mut ranges, &|i| slot_bytes(&map, index, i));
+                    ranges.suspend(&mut html, next_text(&layout, &map, index));
                     html.push_str("</div>");
                 }
+                ranges.finish(&mut html);
                 // Preserve a blank column for a paragraph break that ends the
                 // segment (source newline immediately before a mode toggle).
                 //
@@ -388,7 +420,8 @@ fn split_paragraphs_by_way(segments: Vec<(Mode, String)>) -> Vec<(Mode, String)>
         let mut pieces: Vec<(Option<bool>, String)> = Vec::new();
         for line in text.split_inclusive('\n') {
             let paragraph = line.trim_end_matches(['\n', '\r']);
-            let way = (!paragraph.trim().is_empty()).then(|| prefers_horizontal(paragraph));
+            let way = (!paragraph.trim().is_empty())
+                .then(|| prefers_horizontal(&without_ranges(paragraph)));
             match pieces.last_mut() {
                 Some((last, piece)) if way.is_none() || *last == way || last.is_none() => {
                     if last.is_none() {
@@ -443,7 +476,7 @@ fn block_kinds(segments: &[(Mode, String)], whole_strip_code: bool) -> Vec<Optio
     };
     let strip_body = || {
         let text: Vec<&str> = (0..segments.len()).filter(is_body).map(trimmed).collect();
-        (!text.is_empty()).then(|| prefers_horizontal(&text.join("\n")))
+        (!text.is_empty()).then(|| prefers_horizontal(&without_ranges(&text.join("\n"))))
     };
     (0..segments.len())
         .map(|index| match (segments[index].0, own[index]) {
@@ -581,13 +614,18 @@ fn render_table(html: &mut String, text: &str, progression: Progression) {
         });
         for cell in row.split(CELL_SEP) {
             html.push_str(&format!("<{cell_tag} class=\"vertext-cell\">"));
-            let layout = layout_text(cell, &config);
-            for column in &layout.columns {
+            let (text, mut ranges) = Ranges::take(cell);
+            let (layout, map) = layout_with_source_map(&text, &config);
+            for (index, column) in layout.columns.iter().enumerate() {
                 html.push_str("<div class=\"vertext-column vertext-column-cell\">");
+                ranges.resume(html);
                 // A cell never wraps, so there is no line edge to keep.
-                render_slots(html, &column.slots, false);
+                render_slots(html, &column.slots, false, &mut ranges,
+                             &|i| slot_bytes(&map, index, i));
+                ranges.suspend(html, next_text(&layout, &map, index));
                 html.push_str("</div>");
             }
+            ranges.finish(html);
             html.push_str(&format!("</{cell_tag}>"));
         }
         html.push_str(if header { "</tr></thead><tbody>" } else { "</tr>" });
@@ -658,26 +696,310 @@ fn is_curly_quote(text: &str) -> bool {
 /// change: the slots, their order and their text are what they were, and a
 /// slot span's parent is its column or such a span. In code no line edge is
 /// kept, as the marks there are code.
-fn render_slots(html: &mut String, slots: &[Slot], keep_edges: bool) {
+///
+/// The marks of `ranges` go between the slots, `bytes` giving each slot's
+/// place in the text they were taken from. A group's marks go outside it.
+fn render_slots(html: &mut String, slots: &[Slot], keep_edges: bool, ranges: &mut Ranges,
+                bytes: &dyn Fn(usize) -> (usize, usize)) {
     let mut i = 0;
     while i < slots.len() {
         let (start, end) = if keep_edges { keep_together(slots, i) } else { (i, i + 1) };
         let grouped = end - start > 1;
-        if grouped {
-            html.push_str("<span class=\"vertext-nobreak\">");
-        }
-        for slot in &slots[start..end] {
+        let (first, last) = (bytes(start).0, bytes(end - 1).1);
+        let base = if grouped {
+            ranges.before_group(html, first, last);
+            ranges.enter_group(html, first, last, "<span class=\"vertext-nobreak\">")
+        } else {
+            0
+        };
+        for (k, slot) in slots[start..end].iter().enumerate() {
+            let (from, to) = bytes(start + k);
+            // A bichig run joins its letters across any element inside it in
+            // one browser and not in another (Firefox 140 breaks the word at
+            // a `<strong>`), so a range is never cut into one: it takes the run.
+            let whole = matches!(slot, Slot::MongolianRun(_));
+            ranges.before(html, from, to, whole);
             // Whitespace is emitted as the character the author typed, never a
             // stand-in glyph. Code indentation is made visible by the
             // stylesheet instead — a background, not a substitution, so the
             // text a reader copies is the text a writer wrote.
-            html.push_str(&format!("<span class=\"vertext-{}\">{}</span>",
-                                   slot_kind(slot), escape(slot.text())));
+            html.push_str(&format!("<span class=\"vertext-{}\">", slot_kind(slot)));
+            ranges.write_slot(html, slot.text(), from, to, whole);
+            html.push_str("</span>");
+            ranges.after(html, to);
         }
         if grouped {
-            html.push_str("</span>");
+            ranges.leave_group(html, base, "</span>");
         }
         i = end;
+    }
+}
+
+/// The bytes of slot `index` of `column` in the text `map` maps.
+fn slot_bytes(map: &SourceMap, column: usize, index: usize) -> (usize, usize) {
+    map.slot(column, index).map(|s| (s.range.start, s.range.end)).unwrap_or((0, 0))
+}
+
+/// Where the text of the first column after `column` that has any starts,
+/// or the end of everything.
+fn next_text(layout: &Layout, map: &SourceMap, column: usize) -> usize {
+    (column + 1..layout.columns.len())
+        .find(|&c| !layout.columns[c].slots.is_empty())
+        .map(|c| slot_bytes(map, c, 0).0)
+        .unwrap_or(usize::MAX)
+}
+
+/// `text` without the marks of its ranges, for the decisions that read the
+/// text alone: which way it goes.
+fn without_ranges(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains([RANGE_OPEN, RANGE_CLOSE, RANGE_SUSPEND, RANGE_RESUME]) {
+        text.chars().filter(|c| !matches!(*c, RANGE_OPEN | RANGE_CLOSE | RANGE_SUSPEND
+                                              | RANGE_RESUME)).collect::<String>().into()
+    } else {
+        text.into()
+    }
+}
+
+/// The ranges of one segment or cell (#167): where each opens and closes in
+/// the text with the marks taken out, and which are open as the slots are
+/// written. It writes the marks back between the slots so that each element
+/// the filter rebuilds from them is well formed: a range that must end while
+/// one opened inside it is still open suspends that one first and resumes
+/// it after, and a range open at the end of a column is suspended there and
+/// resumed in the next. With no ranges it writes nothing at all.
+struct Ranges {
+    /// Byte offset in the text without marks, whether it opens, which range.
+    events: Vec<(usize, bool, usize)>,
+    /// Where each range opens and closes, by range.
+    spans: Vec<(usize, usize)>,
+    done: Vec<bool>,
+    /// The ranges open now, innermost last.
+    open: Vec<usize>,
+    /// The ranges suspended at the end of the last column, innermost last.
+    suspended: Vec<usize>,
+}
+
+impl Ranges {
+    fn take(text: &str) -> (String, Ranges) {
+        let mut clean = String::with_capacity(text.len());
+        let (mut events, mut stack, mut next) = (Vec::new(), Vec::new(), 0);
+        for ch in text.chars() {
+            match ch {
+                RANGE_OPEN => {
+                    events.push((clean.len(), true, next));
+                    stack.push(next);
+                    next += 1;
+                }
+                RANGE_CLOSE => {
+                    if let Some(id) = stack.pop() {
+                        events.push((clean.len(), false, id));
+                    }
+                }
+                RANGE_SUSPEND | RANGE_RESUME => {}
+                _ => clean.push(ch),
+            }
+        }
+        while let Some(id) = stack.pop() {
+            events.push((clean.len(), false, id));
+        }
+        let done = vec![false; events.len()];
+        let mut spans = vec![(0, 0); next];
+        for &(at, opens, id) in &events {
+            if opens { spans[id].0 = at } else { spans[id].1 = at }
+        }
+        (clean, Ranges { events, spans, done, open: Vec::new(), suspended: Vec::new() })
+    }
+
+    fn apply(&mut self, html: &mut String, k: usize) {
+        self.done[k] = true;
+        let (_, opens, id) = self.events[k];
+        if opens {
+            #[cfg(test)]
+            tests::OPENED.with(|o| o.borrow_mut().push(id));
+            html.push(RANGE_OPEN);
+            self.open.push(id);
+            return;
+        }
+        let Some(at) = self.open.iter().rposition(|&o| o == id) else { return };
+        let inside = self.open.split_off(at + 1);
+        inside.iter().for_each(|_| html.push(RANGE_SUSPEND));
+        self.open.pop();
+        html.push(RANGE_CLOSE);
+        inside.iter().for_each(|_| html.push(RANGE_RESUME));
+        self.open.extend(inside);
+    }
+
+    /// Where range `id` opens and closes.
+    fn span(&self, id: usize) -> (usize, usize) {
+        self.spans[id]
+    }
+
+    /// Before a group of slots kept on one line, `first..last` of the text:
+    /// every mark before it, every range that opens and closes at its start,
+    /// every other close there, and every range that opens at its start and
+    /// runs past it, which then contains the group. A range that opens at its
+    /// start and closes inside it waits for its slot, with every mark after
+    /// it at the start.
+    fn before_group(&mut self, html: &mut String, first: usize, last: usize) {
+        for k in 0..self.events.len() {
+            let (at, opens, id) = self.events[k];
+            if self.done[k] {
+                continue;
+            }
+            if at > first {
+                break;
+            }
+            let close = self.span(id).1;
+            if at == first && opens && first < close && close < last {
+                // It waits for its slot, and so does everything after it
+                // here: that opened inside it, and comes back after it.
+                break;
+            }
+            self.apply(html, k);
+        }
+    }
+
+    /// Whether range `id` opens and closes within the slot at `from..to`
+    /// without covering it whole: its marks then go into the slot's text.
+    /// Not when a range opened after it in the source opens in the slot too
+    /// and runs on past it: that one's mark goes before the slot, and the
+    /// filter takes the ranges in the order their opening marks come back,
+    /// so this one goes before the slot as well, first.
+    fn within(&self, id: usize, from: usize, to: usize, whole: bool) -> bool {
+        let fits = |(open, close): (usize, usize)| {
+            !whole && from <= open && close <= to && open < to && (from < open || close < to)
+        };
+        fits(self.span(id))
+            && !self.spans[id + 1..].iter()
+                .take_while(|&&(later, _)| later < to)
+                .any(|&span| !fits(span))
+    }
+
+    /// Before the slot at `from..to`: every mark at or before its start, and
+    /// every range that opens inside it and runs on past it, which then
+    /// covers it whole. Ranges within the slot wait for `write_slot`.
+    fn before(&mut self, html: &mut String, from: usize, to: usize, whole: bool) {
+        for k in 0..self.events.len() {
+            let (at, opens, id) = self.events[k];
+            if self.done[k] || self.within(id, from, to, whole) {
+                continue;
+            }
+            if at >= to || (at > from && !opens) {
+                if at >= to {
+                    break;
+                }
+                continue;
+            }
+            self.apply(html, k);
+        }
+    }
+
+    /// The slot's text, with the marks of the ranges within it where they
+    /// stand. The text is the source's bytes `from..to`, and a hyphen the
+    /// layout inserted after them.
+    fn write_slot(&mut self, html: &mut String, text: &str, from: usize, to: usize, whole: bool) {
+        let mut written = 0;
+        for k in 0..self.events.len() {
+            let (at, _, id) = self.events[k];
+            if self.done[k] || !self.within(id, from, to, whole) {
+                continue;
+            }
+            let cut = (at - from).min(text.len());
+            if !text.is_char_boundary(cut) || cut < written {
+                continue;
+            }
+            html.push_str(&escape(&text[written..cut]));
+            written = cut;
+            self.apply(html, k);
+        }
+        html.push_str(&escape(&text[written..]));
+    }
+
+    /// After the slot that ends at `to`: every range that closes inside it.
+    fn after(&mut self, html: &mut String, to: usize) {
+        for k in 0..self.events.len() {
+            if self.done[k] {
+                continue;
+            }
+            if self.events[k].0 >= to {
+                break;
+            }
+            self.apply(html, k);
+        }
+    }
+
+    /// Opens a group of slots kept on one line, `first..last` of the text,
+    /// with `tag`. A range open now that closes inside the group is
+    /// suspended before the tag and resumed after it, so it closes inside
+    /// the group, in a piece of its own; a range that runs past the group
+    /// contains it. Returns how many ranges are open in the group from
+    /// outside it.
+    fn enter_group(&mut self, html: &mut String, first: usize, last: usize, tag: &str) -> usize {
+        let closes_inside = |r: &Ranges, id: usize| {
+            let close = r.span(id).1;
+            first < close && close < last
+        };
+        let from = self.open.iter().position(|&id| closes_inside(self, id))
+            .unwrap_or(self.open.len());
+        let inside = self.open.split_off(from);
+        inside.iter().for_each(|_| html.push(RANGE_SUSPEND));
+        html.push_str(tag);
+        inside.iter().for_each(|_| html.push(RANGE_RESUME));
+        self.open.extend(inside);
+        from
+    }
+
+    /// Closes the group `enter_group` opened with `tag`. A range opened in
+    /// the group and still open is suspended before the tag and resumed
+    /// after it.
+    fn leave_group(&mut self, html: &mut String, base: usize, tag: &str) {
+        let inside = self.open.split_off(base.min(self.open.len()));
+        inside.iter().for_each(|_| html.push(RANGE_SUSPEND));
+        html.push_str(tag);
+        inside.iter().for_each(|_| html.push(RANGE_RESUME));
+        self.open.extend(inside);
+    }
+
+    /// At the end of a column: every range that closes before `upto`, where
+    /// the next column's text starts, then every range still open,
+    /// suspended, innermost first.
+    fn suspend(&mut self, html: &mut String, upto: usize) {
+        for k in 0..self.events.len() {
+            let (at, opens, _) = self.events[k];
+            if self.done[k] || opens {
+                if !self.done[k] && opens && at < upto {
+                    break;
+                }
+                continue;
+            }
+            if at >= upto {
+                break;
+            }
+            self.apply(html, k);
+        }
+        self.open.iter().for_each(|_| html.push(RANGE_SUSPEND));
+        self.suspended = std::mem::take(&mut self.open);
+    }
+
+    /// At the start of a column: the ranges the last one suspended, opened
+    /// again, outermost first.
+    fn resume(&mut self, html: &mut String) {
+        self.suspended.iter().for_each(|_| html.push(RANGE_RESUME));
+        self.open = std::mem::take(&mut self.suspended);
+    }
+
+    /// After the last column: any range still open, opened and closed, so
+    /// that every range the filter sent comes back once.
+    fn finish(&mut self, html: &mut String) {
+        self.resume(html);
+        for k in 0..self.events.len() {
+            if !self.done[k] {
+                self.apply(html, k);
+            }
+        }
+        while self.open.pop().is_some() {
+            html.push(RANGE_CLOSE);
+        }
     }
 }
 
@@ -799,8 +1121,10 @@ fn may_not_end_a_line(slot: &Slot) -> bool {
 /// One run of text laid out as a single vertical strip, for a host that
 /// places slots itself: the layout and its source map, column for column what
 /// [`render_document`] draws for the same input. `None` where it would not set
-/// the text as one strip: outside code, the text carries a mode marker or a
-/// [`MATH_SLOT`] (a formula is not text a host can draw), or its Latin
+/// the text as one strip: outside code, the text carries a mode marker, a
+/// [`MATH_SLOT`] (a formula is not text a host can draw) or a range mark (a
+/// link or an emphasis is the filter's to rebuild, and the source map would
+/// count its marks as text), or its Latin
 /// outweighs its vertical script and it goes horizontal. In code the page
 /// reads no markers, and neither does this; any other private-use character
 /// is text on the page and is text here.
@@ -811,7 +1135,10 @@ fn may_not_end_a_line(slot: &Slot) -> bool {
 pub fn strip_layout(input: &str, code: bool, progression: Progression)
                     -> Option<(Layout, SourceMap)> {
     let trimmed = input.trim_end_matches(['\n', '\r']);
-    if !code && trimmed.chars().any(|c| c == MATH_SLOT || Mode::from_marker(c).is_some()) {
+    if !code && trimmed.chars().any(|c| {
+        matches!(c, MATH_SLOT | RANGE_OPEN | RANGE_CLOSE | RANGE_SUSPEND | RANGE_RESUME)
+            || Mode::from_marker(c).is_some()
+    }) {
         return None;
     }
     // Paragraph by paragraph, as `render_document` decides: one that goes
@@ -853,13 +1180,16 @@ mod tests {
     /// an ordered-list marker surviving into a document, no error, no warning.
     ///
     /// `vertext.lua` writes the same edge as `MODE_CODE_POINT +
-    /// RESERVED_COUNT`, with `RESERVED_COUNT = 15`. Changing either side alone
+    /// RESERVED_COUNT`, with `RESERVED_COUNT = 19`. Changing either side alone
     /// now fails here.
     #[test]
     fn the_reserved_range_ends_where_the_filter_stops_stripping() {
-        assert_eq!(RESERVED_END, MODE_MATH_DISPLAY as u32 + 1);
-        assert_eq!(RESERVED_END, MODE_CODE as u32 + 15);
+        assert_eq!(RESERVED_END, RANGE_RESUME as u32 + 1);
+        assert_eq!(RESERVED_END, MODE_CODE as u32 + 19);
         assert!(Mode::from_marker(MODE_MATH_DISPLAY).is_some());
+        for mark in [RANGE_OPEN, RANGE_CLOSE, RANGE_SUSPEND, RANGE_RESUME] {
+            assert_eq!(Mode::from_marker(mark), None, "{mark:?} opens no mode");
+        }
         assert!(char::from_u32(RESERVED_END).and_then(Mode::from_marker).is_none());
     }
 
@@ -896,6 +1226,14 @@ mod tests {
         }
         // A marker the page reads splits the text into blocks: no one strip.
         assert_eq!(strip_columns("山川\u{E000}x", false), None);
+        // A range's marks are the filter's: the page drops them, and a strip
+        // would count them as slots.
+        // In code they are text, on the page and in the strip.
+        for mark in [RANGE_OPEN, RANGE_CLOSE, RANGE_SUSPEND, RANGE_RESUME] {
+            assert_eq!(strip_columns(&format!("見{mark}鑑真"), false), None);
+            let code = format!("x{mark}y");
+            assert_eq!(strip_columns(&code, true), Some(page_columns(&code, true)), "{code:?}");
+        }
         assert_eq!(strip_columns("\u{E002}標題\u{E001}正文", false), None);
         // Nor is a formula's place one: the page draws a box the filter fills,
         // and a host drawing its own slots has nothing to fill it with.
@@ -950,10 +1288,12 @@ mod tests {
             assert_eq!(Mode::from_marker(heading_marker(level)), Some(Mode::Heading(level)));
         }
         // Ordinary text must never be mistaken for a marker.
-        // '\u{E00F}' is one past the last reserved codepoint and '\u{D7FF}'
+        // '\u{E013}' is one past the last reserved codepoint and '\u{D7FF}'
         // sits below the whole block. Both must read as ordinary text, and so
-        // must a formula's place, which stands inside a segment and opens none.
-        for ch in ['字', 'a', MATH_SLOT, '\u{E00F}', '\u{D7FF}', '\u{E7FF}'] {
+        // must a formula's place and a range's marks, which stand inside a
+        // segment and open none.
+        for ch in ['字', 'a', MATH_SLOT, RANGE_OPEN, RANGE_CLOSE, '\u{E013}', '\u{D7FF}',
+                   '\u{E7FF}'] {
             assert_eq!(Mode::from_marker(ch), None, "{ch:?} should not be a marker");
         }
     }
@@ -1103,7 +1443,7 @@ mod tests {
             assert!(html.contains(&slot("vform", mark)), "{mark}: {html}");
         }
         assert!(!html.contains(&slot("vform", "“")), "{html}");
-        let layout = layout_text("“好”", &LayoutConfig::default());
+        let layout = vertext_core::layout_text("“好”", &LayoutConfig::default());
         assert_eq!(layout.columns[0].slots[0], Slot::VerticalPunctuation("“".into()));
     }
 
@@ -1537,6 +1877,239 @@ mod tests {
             let columns = html.matches("vertext-column vertext-column-prose").count();
             let han = input.split('\n').filter(|p| !prefers_horizontal(p)).count();
             assert!(columns >= han, "every Chinese paragraph is in a column: {html}");
+        }
+    }
+
+    /// The marks of a strip, read the way the filter reads them: each range
+    /// sent comes back once as an open and once as a close, a close or a
+    /// suspension never finds nothing open, a resumption always finds
+    /// something suspended, nothing is left open or suspended at the end, and
+    /// each piece of a range closes inside the same spans it opened in, so
+    /// the element built from it is well formed. Returns how many opened.
+    fn read_ranges(html: &str) -> usize {
+        let (mut suspended, mut opened) = (0usize, 0usize);
+        // Each piece open now: how many spans were open where it opened.
+        let mut open: Vec<usize> = Vec::new();
+        let mut spans = 0usize;
+        let mut rest = html;
+        while !rest.is_empty() {
+            if rest.starts_with("<span") {
+                spans += 1;
+            } else if rest.starts_with("</span>") {
+                assert!(open.last().is_none_or(|&at| spans > at),
+                        "a span closes inside a range piece that opened outside it: {html}");
+                spans -= 1;
+            }
+            let ch = rest.chars().next().unwrap();
+            match ch {
+                RANGE_OPEN | RANGE_RESUME => {
+                    if ch == RANGE_OPEN {
+                        opened += 1;
+                    } else {
+                        assert!(suspended > 0, "a resumption with nothing suspended: {html}");
+                        suspended -= 1;
+                    }
+                    open.push(spans);
+                }
+                RANGE_CLOSE | RANGE_SUSPEND => {
+                    let at = open.pop().unwrap_or_else(|| panic!("a close with nothing open: {html}"));
+                    assert_eq!(at, spans, "a range piece closes in other spans than it opened in: {html}");
+                    if ch == RANGE_SUSPEND {
+                        suspended += 1;
+                    }
+                }
+                _ => {}
+            }
+            rest = &rest[ch.len_utf8()..];
+        }
+        assert_eq!((open.len(), suspended), (0, 0), "ranges left open: {html}");
+        opened
+    }
+
+    /// The slots' text and the opens and closes between them, in order, the
+    /// markup, the white space and the suspensions left out.
+    fn text_and_marks(html: &str) -> String {
+        let mut tag = false;
+        html.chars().filter(|&c| {
+            match c {
+                '<' => tag = true,
+                '>' => { tag = false; return false; }
+                _ => {}
+            }
+            !tag && !c.is_whitespace() && !matches!(c, RANGE_SUSPEND | RANGE_RESUME)
+        }).collect()
+    }
+
+    /// A link, an emphasis or a span crosses the wire as a pair of marks
+    /// around its text, and comes back as that pair around the slots that
+    /// hold it, in every place text is set (#167).
+    #[test]
+    fn a_range_comes_back_around_its_slots() {
+        let render = |input: &str| render_document(input, RenderOptions::default());
+        let (o, c) = (RANGE_OPEN, RANGE_CLOSE);
+        for (input, want) in [
+            (format!("見{o}鑑真{c}東渡。"), format!("見{o}鑑真{c}東渡。")),
+            (format!("{o}山川{o}异{c}域{c}，风月同天。"), format!("{o}山川{o}异{c}域{c}，风月同天。")),
+            (format!("{o}风月同天{c}"), format!("{o}风月同天{c}")),
+            // A table cell.
+            (format!("{MODE_TABLE}{o}名{c}{CELL_SEP}說明{ROW_SEP}甲{CELL_SEP}{o}乙{c}{MODE_PROSE}"),
+             format!("{o}名{c}說明甲{o}乙{c}")),
+        ] {
+            let html = render(&input);
+            assert_eq!(read_ranges(&html), input.matches(o).count(), "{html}");
+            assert_eq!(text_and_marks(&html), want, "{html}");
+        }
+    }
+
+    /// A range within one slot keeps its place in the slot's text, so a
+    /// subscript in a Latin word is the letters it was (`H₂O`); one that
+    /// begins in one slot and ends in another takes both whole. A group kept
+    /// on one line is never cut by a mark, and a range is cut at a group only
+    /// where it ends inside one.
+    #[test]
+    fn a_range_keeps_its_place_in_a_word_and_a_group() {
+        let render = |input: &str| render_document(input, RenderOptions::default());
+        let (o, c) = (RANGE_OPEN, RANGE_CLOSE);
+        let check = |input: String, want: String, suspended: usize| {
+            let html = render(&input);
+            assert_eq!(read_ranges(&html), input.matches(o).count(), "{html}");
+            assert!(text_and_marks(&html).contains(&want), "{want:?} in {html}");
+            assert_eq!(html.matches(RANGE_SUSPEND).count(), suspended, "{html}");
+        };
+        check(format!("漢字與 vert{o}ical{c} 一詞。"), format!("vert{o}ical{c}"), 0);
+        check(format!("漢字與 H{o}2{c}O 一詞。"), format!("H{o}2{c}O"), 0);
+        check(format!("漢字與 ab{o}c de{c}f 兩詞。"), format!("{o}abcdef{c}"), 0);
+        check(format!("ᠮᠣᠩᠭᠣᠯ {o}ᠮᠣᠩ{c}ᠭᠣᠯ ᠪᠢᠴᠢᠭ"), format!("{o}ᠮᠣᠩᠭᠣᠯ{c}"), 0);
+        check(format!("見（{o}{MATH_SLOT}{c}）。"), format!("見（{o}{MATH_SLOT}{c}）"), 0);
+        check(format!("{o}見（{MATH_SLOT}）{c}。"), format!("{o}見（{MATH_SLOT}）{c}"), 0);
+        check(format!("{o}見（{c}{MATH_SLOT}）。"), format!("見（{c}{MATH_SLOT}"), 1);
+        check(format!("見（{MATH_SLOT}{o}）。{c}"), format!("{MATH_SLOT}{o}）"), 1);
+    }
+
+    thread_local! {
+        /// The ranges in the order their opening marks were written.
+        pub(super) static OPENED: std::cell::RefCell<Vec<usize>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The filter takes the ranges in the order their opening marks come
+    /// back, so whatever the text and wherever the ranges stand, they come
+    /// back in the order they were sent, each once, and well formed. Several
+    /// thousand texts of Han, Latin, bichig, spaces, marks, formulas and
+    /// paragraphs, with ranges nested, empty and side by side. A range never
+    /// holds a paragraph break: an element of the document is inside one
+    /// paragraph. A paragraph that goes horizontal passes its marks through
+    /// as they stand, so those are not in the order written here.
+    #[test]
+    fn ranges_come_back_in_the_order_they_went() {
+        let pieces = ["漢", "字", "a", "bc", " ", "，", "。", "（", "）", "—", "ᠮᠣᠩ", "ᠭᠣᠯ",
+                      "\n", "\u{E00D}"];
+        let mut seed: u64 = 0x5eed;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for case in 0..4000 {
+            let (mut input, mut depth, mut opened) = (String::from("漢字"), 0, 0);
+            for _ in 0..(4 + next(24)) {
+                match next(10) {
+                    0 | 1 => { input.push(RANGE_OPEN); depth += 1; opened += 1; }
+                    2 | 3 if depth > 0 => { input.push(RANGE_CLOSE); depth -= 1; }
+                    _ => match pieces[next(pieces.len() as u64) as usize] {
+                        "\n" if depth > 0 => input.push(' '),
+                        piece => input.push_str(piece),
+                    },
+                }
+            }
+            input.extend(std::iter::repeat_n(RANGE_CLOSE, depth));
+            OPENED.with(|o| o.borrow_mut().clear());
+            let html = render_document(&input, RenderOptions::default());
+            let order = OPENED.with(|o| o.borrow().clone());
+            // Each paragraph counts its own ranges from 0.
+            assert!(order.first().is_none_or(|&f| f == 0)
+                    && order.windows(2).all(|w| w[1] == w[0] + 1 || w[1] == 0),
+                    "case {case}: {input:?} opened {order:?}\n{html}");
+            assert_eq!(read_ranges(&html), opened, "case {case}: {input:?}");
+        }
+    }
+
+    /// A range left open while one opened inside it is still open closes by
+    /// suspending that one and resuming it, and a range that runs on into the
+    /// next paragraph is suspended at the column's end and resumed in the
+    /// next, so every element the filter rebuilds is well formed.
+    #[test]
+    fn a_range_never_crosses_another_or_a_column() {
+        let render = |input: &str| render_document(input, RenderOptions::default());
+        let (o, c) = (RANGE_OPEN, RANGE_CLOSE);
+        let html = render(&format!("{o}第一段。\n第二段{c}。"));
+        assert_eq!(read_ranges(&html), 1);
+        assert_eq!(html.matches(RANGE_SUSPEND).count(), 1, "{html}");
+        assert_eq!(html.matches(RANGE_RESUME).count(), 1, "{html}");
+        // Two ranges that close inside one Latin word, the outer first once
+        // both take the word whole.
+        let html = render(&format!("漢字 a{o}b{o}c{c}d{c}e 漢字。"));
+        assert_eq!(read_ranges(&html), 2);
+        // The filter takes the ranges in the order their opening marks come
+        // back. A range inside a Latin word with one opened after it in the
+        // word that runs on past it: both take the word, the first outside.
+        let marks = |html: &str| html.chars()
+            .filter(|c| matches!(*c, RANGE_OPEN | RANGE_CLOSE | RANGE_SUSPEND | RANGE_RESUME))
+            .collect::<String>();
+        let (s, r) = (RANGE_SUSPEND, RANGE_RESUME);
+        let html = render(&format!("漢字 a{o}b{c}c{o}def g{c}。"));
+        assert_eq!(read_ranges(&html), 2);
+        // (A suspend straight followed by a resume, around a group's tag,
+        // changes nothing.)
+        assert_eq!(marks(&html).replace(&format!("{s}{r}"), ""), format!("{o}{o}{s}{c}{r}{c}"),
+                   "{html}");
+        // One opened after it that ends in the word too leaves it in the word.
+        let html = render(&format!("漢字 a{o}b{c}c{o}def{c} g。"));
+        assert_eq!(text_and_marks(&html).matches(&format!("a{o}b{c}c{o}def{c}")).count(), 1,
+                   "{html}");
+        // An empty range, an anchor, at the start of a group of slots kept on
+        // one line: before the group, and before a range that holds it.
+        let html = render(&format!("漢字 {o}{c}foo，漢字。"));
+        assert_eq!(read_ranges(&html), 1);
+        let html = render(&format!("漢字 {o}{c}{o}foo，{c}漢字。"));
+        assert_eq!(read_ranges(&html), 2);
+        assert!(html.contains(&format!("{o}{c}{o}<span class=\"vertext-nobreak\">")), "{html}");
+        // An empty range inside one that opens at the group's start and
+        // closes inside it: after it, in the slot.
+        let html = render(&format!("漢字 {o}{o}{c}foo{c}，漢字。"));
+        assert_eq!(read_ranges(&html), 2);
+        assert_eq!(text_and_marks(&html).matches(&format!("{o}{o}{c}foo{c}")).count(), 1, "{html}");
+        // And at the start of a slot a range after it covers whole: both
+        // before the slot, in order.
+        for input in [format!("漢字 {o}{c}{o}foo{c} 漢字。"), format!("漢字{o}{c}{o}字{c}漢字。")] {
+            let html = render(&input);
+            assert_eq!(read_ranges(&html), 2);
+            assert_eq!(text_and_marks(&html).matches(&format!("{o}{c}{o}")).count(), 1, "{html}");
+        }
+        // Any string of marks, balanced or not, comes back balanced.
+        for input in [format!("{c}{c}甲{o}"), format!("{o}{o}{o}甲乙"), format!("甲{o}\n\n乙{c}丙")] {
+            read_ranges(&render(&input));
+        }
+    }
+
+    /// Without marks the page is what it always was; the marks decide nothing
+    /// about which way a paragraph goes.
+    #[test]
+    fn ranges_change_nothing_else() {
+        let render = |input: &str| render_document(input, RenderOptions::default());
+        let (o, c) = (RANGE_OPEN, RANGE_CLOSE);
+        let strip = |html: String| html.replace([o, c, RANGE_SUSPEND, RANGE_RESUME], "");
+        for plain in ["山川异域，风月同天。", "An English sentence with a link in it.",
+                      "漢字與 vertical 一詞。\n第二段。"] {
+            // A range around a word of each, and an unmatched close.
+            let marked = plain.replacen('风', &format!("{o}风"), 1)
+                .replacen("link", &format!("{o}link{c}"), 1)
+                .replacen("一詞", &format!("一詞{c}"), 1);
+            let marked = if marked.matches(o).count() > marked.matches(c).count() {
+                format!("{marked}{c}")
+            } else {
+                marked
+            };
+            assert_eq!(strip(render(&marked)), render(plain), "{marked}");
         }
     }
 }

@@ -757,6 +757,19 @@ body .vertext-inline + .vertext-inline > .vertext {
   max-height: var(--vertext-column-height, calc(var(--vertext-column-chars, 34) * var(--vertext-cell)));
 }
 
+/* A link, an underline or a strikeout the document set around slots (#167).
+   A text decoration is drawn across inline boxes and not into an inline-block,
+   and a Latin word, a bichig run, a formula and a space are inline-blocks:
+   a link over a Latin word or a bichig run showed no underline in Chrome 152
+   or Firefox 140. Those slots take the decoration of what holds them, and
+   so does everything between them and the link: `text-decoration` is not
+   inherited, so `inherit` reaches only one level, and a link around a strong
+   emphasis around a Latin word had no line under the word. A formula's box
+   keeps its own, and so does a link or a line inside another. */
+.vertext-column :is(a, u, ins, del, s) :not(a, u, ins, del, s, .vertext-math, .vertext-math *) {
+  text-decoration: inherit;
+}
+
 /* Images (#124). One in a sentence is a box in its column, like a formula,
    and no longer than the column; a figure is set whole between the columns,
    no deeper than the column is long. */

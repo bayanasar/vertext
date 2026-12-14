@@ -13,12 +13,12 @@
 -- `the_reserved_range_ends_where_the_filter_stops_stripping`. Do not change
 -- one side alone.
 
--- The reserved block runs from MODE_CODE_POINT to MODE_CODE_POINT + 14:
+-- The reserved block runs from MODE_CODE_POINT to MODE_CODE_POINT + 18:
 -- code, prose, heading levels 1-6, table with its cell and row separators,
 -- the two kinds of list item, the place of a formula, a footnote or a
--- citation, and a display formula.
+-- citation, a display formula, and the four marks of a range.
 local MODE_CODE_POINT = 0xE000
-local RESERVED_COUNT = 15 -- U+E000 .. U+E00E inclusive
+local RESERVED_COUNT = 19 -- U+E000 .. U+E012 inclusive
 local MODE_CODE = "\u{E000}"
 local MODE_PROSE = "\u{E001}"
 local MODE_TABLE = "\u{E008}"
@@ -33,6 +33,17 @@ local MODE_LIST_ORDERED = "\u{E00C}"
 local MATH_SLOT = "\u{E00D}"
 -- A display formula: a segment of its own, set as a horizontal block.
 local MODE_MATH_DISPLAY = "\u{E00E}"
+-- A range of the text kept around its slots: a link, an emphasis, a span
+-- (#167). The filter keeps the element, the wire carries an open and a close
+-- around its text, and `strip_block` builds the element again around what
+-- comes out between them. The binary may close a range for now and open it
+-- again (at the end of a column, or to keep the page well formed); the
+-- element then comes back in pieces, the pieces after the first without its
+-- id. See RANGE_OPEN in crates/vertext-html.
+local RANGE_OPEN = "\u{E00F}"
+local RANGE_CLOSE = "\u{E010}"
+local RANGE_SUSPEND = "\u{E011}"
+local RANGE_RESUME = "\u{E012}"
 -- Heading levels 1-6 occupy U+E002-U+E007, matching MODE_HEADING_BASE in
 -- crates/vertext-html/src/lib.rs.
 local MODE_HEADING_BASE = 0xE002
@@ -827,10 +838,12 @@ end
 -- turning 山 into invalid UTF-8. A literal multi-byte string is safe as a
 -- pattern because UTF-8 is self-synchronizing: no character's encoding can
 -- appear inside another's.
-local function strip_markers(text, keep)
+local function strip_markers(text, ...)
+  local spared = {}
+  for _, marker in ipairs({ ... }) do spared[marker] = true end
   for offset = 0, RESERVED_COUNT - 1 do
     local marker = utf8.char(MODE_CODE_POINT + offset)
-    if marker ~= keep then
+    if not spared[marker] then
       text = text:gsub(marker, "")
     end
   end
@@ -843,9 +856,14 @@ end
 -- `strip_block` fills the places in this order, so every strip starts with an
 -- empty list (`begin_strip`).
 local kept = {}
+-- The elements whose ranges the strip carries, in the order their opens were
+-- written: a link, an emphasis, a span (#167). `strip_block` builds each one
+-- again around what comes out between its marks.
+local ranges = {}
 
 local function begin_strip()
   kept = {}
+  ranges = {}
 end
 
 local function walk(element, filter)
@@ -970,15 +988,36 @@ local BIND_LABELS = {
 -- Author text is stripped of markers BEFORE the places go in, so a U+E00D
 -- typed in the source cannot pass for one; the last pass spares only the
 -- places this function wrote.
+-- The inlines that are kept around their text as a range (#167): each is
+-- written as an open, its text, and a close, and comes back as itself around
+-- the slots its text became. Its text is walked like any other, so a formula
+-- in a link is still a formula.
+local RANGED = {
+  Link = true, Strong = true, Emph = true, Underline = true, Strikeout = true,
+  SmallCaps = true, Superscript = true, Subscript = true, Span = true,
+}
+
 local function content_of(block)
   if block.t == nil then block = pandoc.Div(block) end
+  -- Author text first, so a mark typed in the source cannot pass for one this
+  -- function writes.
   local walked = walk(walk(block, BIND_LABELS), {
-    traverse = "topdown",
     Str = function(el) return pandoc.Str(strip_markers(el.text)) end,
     Code = function(el)
       el.text = strip_markers(el.text)
       return el
     end,
+  })
+  local places
+  local function range(el)
+    table.insert(ranges, el)
+    local inlines = pandoc.List({ pandoc.Str(RANGE_OPEN) })
+    inlines:extend(pandoc.Inlines(el.content):walk(places))
+    inlines:insert(pandoc.Str(RANGE_CLOSE))
+    return inlines, false
+  end
+  places = {
+    traverse = "topdown",
     Math = keep,
     Note = keep,
     Cite = keep,
@@ -986,12 +1025,16 @@ local function content_of(block)
     -- wire carries its place and the page gets the image back (#124).
     Image = keep,
     Span = function(el)
-      if not is_labelled(el) then return nil end
+      if not is_labelled(el) then return range(el) end
       table.insert(kept, el.content)
       return pandoc.Str(MATH_SLOT), false
     end,
-  })
-  return strip_markers(pandoc.utils.stringify(walked), MATH_SLOT)
+  }
+  for name in pairs(RANGED) do
+    if name ~= "Span" then places[name] = range end
+  end
+  walked = walk(walked, places)
+  return strip_markers(pandoc.utils.stringify(walked), MATH_SLOT, RANGE_OPEN, RANGE_CLOSE)
 end
 
 -- A paragraph that holds a display formula is cut at the formula: the text on
@@ -1039,26 +1082,87 @@ end
 --
 -- nil when the places that came back are not the ones that went in: a node
 -- put in another's place is worse than the text left horizontal.
-local function strip_block(html)
-  if #kept == 0 then return pandoc.RawBlock("html", html) end
-  local inlines, start, filled = {}, 1, 0
+-- One piece of a kept range: a copy of its element around `inlines`. A piece
+-- after the first keeps no id, which the page may hold once.
+local function range_piece(el, inlines, again)
+  local piece = el:clone()
+  piece.content = inlines
+  if again and (piece.t == "Link" or piece.t == "Span") then piece.identifier = "" end
+  return piece
+end
+
+-- The binary's HTML as inlines: the raw HTML, each kept node where its place
+-- came out, and with `with_ranges`, each kept range built again around what
+-- came out between its marks; without, the marks are dropped. nil when the
+-- places or ranges that came back are not the ones that went in.
+-- A slot that holds nothing but a range mark: the layout took the mark for
+-- text, as a binary from before the marks does (two builds of one
+-- pre-release accept each other). The marks then stand in slots of their own
+-- and an element built around them would open in one slot and close in
+-- another, so the block keeps the text alone. This binary never writes such
+-- a slot: a mark is between slots, or inside the text of one beside letters.
+local MARK_AS_SLOT = '<span class="vertext%-[%w%-]+">\238\128[\143-\146]</span>'
+
+local function rebuild(html, with_ranges)
+  if with_ranges and html:find(MARK_AS_SLOT) then return nil end
+  local root = pandoc.List()
+  local stack = { { inlines = root } }
+  local suspended = {}
+  local filled, opened, start = 0, 0, 1
   while true do
-    local first, last = html:find(MATH_SLOT, start, true)
+    -- U+E00D through U+E012, as bytes: EE 80 8D .. EE 80 92.
+    local first, last = html:find("\238\128[\141-\146]", start)
     if not first then break end
-    filled = filled + 1
-    local nodes = kept[filled]
-    if not nodes then break end
-    table.insert(inlines, pandoc.RawInline("html", html:sub(start, first - 1)))
-    for _, node in ipairs(nodes) do table.insert(inlines, node) end
+    local mark = html:sub(first, last)
+    local top = stack[#stack]
+    if first > start then
+      top.inlines:insert(pandoc.RawInline("html", html:sub(start, first - 1)))
+    end
+    if mark == MATH_SLOT then
+      filled = filled + 1
+      local nodes = kept[filled]
+      if not nodes then return nil end
+      top.inlines:extend(nodes)
+    elseif not with_ranges then
+      -- dropped
+    elseif mark == RANGE_OPEN then
+      opened = opened + 1
+      if not ranges[opened] then return nil end
+      table.insert(stack, { el = ranges[opened], inlines = pandoc.List() })
+    elseif mark == RANGE_RESUME then
+      local el = table.remove(suspended)
+      if not el then return nil end
+      table.insert(stack, { el = el, inlines = pandoc.List(), again = true })
+    elseif mark == RANGE_CLOSE or mark == RANGE_SUSPEND then
+      if #stack == 1 then return nil end
+      local done = table.remove(stack)
+      stack[#stack].inlines:insert(range_piece(done.el, done.inlines, done.again))
+      if mark == RANGE_SUSPEND then table.insert(suspended, done.el) end
+    else
+      top.inlines:insert(pandoc.RawInline("html", mark))
+    end
     start = last + 1
   end
-  if filled ~= #kept then
-    quarto.log.warning("vertext: the layout returned " .. filled .. " places for "
-      .. #kept .. " formulas, footnotes and citations, so this block is left "
-      .. "horizontal.")
+  stack[#stack].inlines:insert(pandoc.RawInline("html", html:sub(start)))
+  if filled ~= #kept then return nil end
+  if with_ranges and (opened ~= #ranges or #stack ~= 1 or #suspended ~= 0) then return nil end
+  return root
+end
+
+local function strip_block(html)
+  if #kept == 0 and #ranges == 0 then return pandoc.RawBlock("html", html) end
+  local inlines = rebuild(html, true)
+  if not inlines and #ranges > 0 then
+    quarto.log.warning("vertext: the layout did not return the " .. #ranges
+      .. " links, emphases and spans it was given, so this block shows their text alone.")
+    inlines = rebuild(html, false)
+  end
+  if not inlines then
+    quarto.log.warning("vertext: the layout returned other places than the "
+      .. #kept .. " formulas, footnotes and citations it was given, so this block "
+      .. "is left horizontal.")
     return nil
   end
-  table.insert(inlines, pandoc.RawInline("html", html:sub(start)))
   return pandoc.Plain(inlines)
 end
 
@@ -1580,13 +1684,23 @@ function Pandoc(doc)
   -- copy of its text at the end. Under a note style citeproc makes a footnote
   -- of the citation too, so it would come out the same, and every footnote
   -- after it would move by one. The table of contents lists the heading
-  -- without the citation.
+  -- without the citation. A link or a span in it loses its id in the copy:
+  -- the strip keeps it now (#167), and one id may stand once on a page.
+  local function drop_id(el)
+    if el.identifier ~= "" then
+      el.identifier = ""
+      return el
+    end
+  end
+
   local function emit_toc_headings(blocks)
     for _, block in ipairs(blocks) do
       if block.t == "Header" then
         local heading = walk(pandoc.Header(block.level, block.content, block.attr), {
           Note = function() return {} end,
           Cite = function() return {} end,
+          Link = drop_id,
+          Span = drop_id,
         })
         table.insert(rendered,
           pandoc.Div({ heading }, pandoc.Attr("", { "vertext-toc-anchor" }, {})))
