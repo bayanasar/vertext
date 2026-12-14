@@ -1667,35 +1667,47 @@ nothing in the core may foreclose it.
   is shorter, rounded down to the cell as the page's is (CLReq 7.1.1.5):
   486px in a default callout and 450px in a tab in page mode, 342px in a
   callout and 306px in a tab in document mode, where the tab's had run 7px
-  past the pane. Measured by the callout cases of the next entry: with
-  this rule taken out, 17 columns of callouts and 3 of tabs leave their
-  box in page mode, in each browser.
+  past the pane. Only the strip's own columns: a table cell's and a small
+  box's stay as long as their text, which a rule for every column in the
+  box had made 558px in page mode, and where `round()` is not known the
+  column takes the strip's height unrounded, as the page's does. Measured
+  by the callout cases of the next entry: with this rule taken out, 17
+  columns of callouts and 3 of tabs leave their box in page mode, in each
+  browser; with it on every column in the box, the table's and the small
+  boxes' six columns are 558px.
 
-- **`page-geometry` measures every kind of callout, in both modes and
-  both progressions** (#160). The callout cases render, through `quarto
+- **`page-geometry` measures every kind of callout, in both modes and both
+  progressions** (#160). The callout cases render, through `quarto
   render`, the five kinds, the simple and minimal appearances, one Quarto
   titles itself and a collapsible one, and a tabset of three panes: in
   document mode, in page mode and under `vertical-lr`, each in Chrome 152
   and Firefox 140. Each callout has a border, its header and its title's
   text inside it, its title before its text across the columns (to the
   right under `vertical-rl`, to the left under `vertical-lr`), its text in
-  whole-cell columns inside it, and stands 1.25rem from the next; the
-  collapsible one shows its header alone, and its text after a click on
-  the header. The tabset shows its first pane alone, then each other pane
-  alone after a click on its tab, its tabs before its frame and the
-  pane's columns inside it. A column not drawn, in a collapsed callout or
-  a hidden tab, is left out of the page's own counts. On main's filter
-  the cases are red for #162's and #163's defects in both browsers, and
-  for each one alone with only its rule taken out (the entries above). The full gate, 27 cases in each browser, is green.
+  whole-cell columns inside it, and stands 1.25rem from the next. The
+  first also holds a table and a row of small boxes, each column as long
+  as its text. The collapsible one shows its header alone, and its text
+  after a click on the header. The tabset shows its first pane alone, then
+  each other pane alone after a click on its tab, its tabs before its
+  frame and the pane's columns inside it. A column not drawn, in a
+  collapsed callout or a hidden tab, is left out of the page's own counts.
+  Each case checks that its callouts and tabset are set in the progression
+  it asked for. On main's filter the cases are red for #162's and #163's
+  defects in both browsers, and for each one alone with only its rule
+  taken out (the entries above). The full gate, 27 cases in each browser,
+  is green.
 
 ## Not sealed
 
 - **Callouts and tabsets are measured at one window, and Safari not at
   all.** `page-geometry` checks every kind and appearance of callout and a
   three-pane tabset of prose, in both modes and both progressions, at
-  900x700, with Han text in each (#160). A callout or a tab holding code,
-  a table or an image, a callout nested in another, and Mongolian text in
-  them are not measured. Safari was not run for any of M24.
+  900x700, with Han text in each (#160). A callout or a tab holding code
+  or an image, a callout nested in another, and Mongolian text in them
+  are not measured, nor where a table's second row lands, which Firefox
+  gets wrong on every page (#164). The cap on a column in a box without
+  `round()` was not run in a browser that lacks it. Safari was not run
+  for any of M24.
   A callout's accent bar is Quarto's `border-left`, so on a vertical page it
   stands at the box's left, the end of its reading, not its start. Inline
   formatting is still flattened: a span inside running text (the crew

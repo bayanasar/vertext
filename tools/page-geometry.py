@@ -223,7 +223,9 @@ Promise.all([document.fonts.ready,
   // the columns of its text. A column's height is its computed one, as
   // `heights` is.
   const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
-  const columnsIn = e => [...e.querySelectorAll('.vertext-column')].map(c =>
+  // A table's cells are measured for their length alone (`short`): where
+  // Firefox puts a table's second row is #164's, not a box's.
+  const columnsIn = e => [...e.querySelectorAll('.vertext-column:not(.vertext-column-cell)')].map(c =>
     [...box(c), parseFloat(getComputedStyle(c).height), c.textContent]);
   const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const sides = e => {
@@ -263,6 +265,10 @@ Promise.all([document.fonts.ready,
       collapsible: !!(header && header.matches('[data-bs-toggle="collapse"]')),
       bodyShown: !!(body && shown(body)),
       columns: body && shown(body) ? columnsIn(body) : [],
+      // A table cell's columns and a small box's, each as long as its text.
+      short: body && shown(body) ? [...body.querySelectorAll(
+        '.vertext-column-cell, .vertext-inline .vertext-column')].map(col =>
+        [col.textContent, parseFloat(getComputedStyle(col).height)]) : [],
     };
   });
   const tabset = t => {
@@ -1165,8 +1171,12 @@ CALLOUTS = [(".callout-note", "注意", "甲"), (".callout-tip", "提示", "乙"
             ('.callout-note appearance="minimal"', "極簡", "庚"), (".callout-note", None, "辛"),
             ('.callout-note collapse="true"', "摺疊", "壬")]
 PANES = "子丑寅"
+# The first callout also holds a table and a row of small boxes, whose
+# columns are as long as their text, not as the box.
+SHORT = "| 蒙古文 | 漢字 |\n|---|---|\n| 蒙古文字 | 中文 |\n\n[協調]{.tag} [治理]{.tag}\n\n"
 FRAMED = PROSE + "\n\n" + "".join(
     f"::: {{{attrs}}}\n" + (f"## {title}\n\n" if title else "")
+    + (SHORT if mark == "甲" else "")
     + f"標註框{mark}的中文。{PROSE[:60]}\n:::\n\n" for attrs, title, mark in CALLOUTS
 ) + "::: {.panel-tabset}\n" + "".join(
     f"## {mark}\n\n標籤頁{mark}的中文。{PROSE[:60]}\n\n" for mark in PANES
@@ -1232,6 +1242,13 @@ def callout_kept(c, mark, cell, where, opened):
         return fails + [f"{where}: {what} does not show its text"
                         + (" after a click on its header" if c["collapsible"] else "")]
     fails += columns_inside(c["columns"], c["box"], cell, what, where)
+    for text, height in c["short"]:
+        if abs(height - len(text) * cell) > 0.5:
+            fails.append(f"{where}: in {what}, the column of `{text}` is {height:.1f}px, "
+                         f"not its {len(text)} cells")
+    if mark == "甲" and len(c["short"]) != 6:
+        fails.append(f"{where}: {what} has {len(c['short'])} columns of cells and small "
+                     f"boxes, not 6: {[t for t, _ in c['short']]}")
     if c["columns"]:
         if f"框{mark}" not in "".join(col[5] for col in c["columns"]):
             fails.append(f"{where}: the columns of {what} do not hold its text")
@@ -1265,11 +1282,20 @@ def tabset_kept(t, k, cell, where, moment):
     return fails
 
 
-def frames_kept(m, where):
+def frames_kept(mode):
     """Every callout kept (callout_kept), before and after a click on each
     collapsible one's header; the tabset kept (tabset_kept) as the page
     opens with its first pane, and after a click on each other tab with
-    that tab's pane."""
+    that tab's pane; all of them set in `mode`, the progression asked for."""
+    def check(m, where):
+        modes = {c["mode"] for c in m["callouts"]} | {t["mode"] for t in m["tabsets"]}
+        if modes != {mode}:
+            return [f"{where}: the callouts and tabsets are set in {sorted(modes)}, not {mode}"]
+        return kept(m, where)
+    return check
+
+
+def kept(m, where):
     fails, cell = [], m["cell"]
     for phase, opened in (("callouts", False), ("calloutsOpened", True)):
         if len(m[phase]) != len(CALLOUTS):
@@ -1320,11 +1346,12 @@ CASES = [
      [heading_drawn_once]),
     ("marks-together", TOGETHER, {}, (900, 700), ["Noto Sans SC"], [marks_together]),
     ("boxes-and-images", BOXED, {}, (900, 700), ["Noto Sans SC"], [boxes_keep_their_places]),
-    ("callouts", FRAMED, {}, (900, 700), ["Noto Sans SC"], [frames_kept], {"quarto": True}),
+    ("callouts", FRAMED, {}, (900, 700), ["Noto Sans SC"], [frames_kept("vertical-rl")],
+     {"quarto": True}),
     ("callouts-page", FRAMED, {"vertext-page": "true"}, (900, 700), ["Noto Sans SC"],
-     [frames_kept], {"quarto": True}),
+     [frames_kept("vertical-rl")], {"quarto": True}),
     ("callouts-lr", FRAMED, {"vertext-progression": "lr"}, (900, 700), ["Noto Sans SC"],
-     [frames_kept], {"quarto": True}),
+     [frames_kept("vertical-lr")], {"quarto": True}),
     ("number-affixes", affixes, {}, (900, 700), ["Noto Sans SC"], [numbers_keep_affixes]),
     ("line-start", line_start, {}, (900, 700), ["Noto Sans SC"], [no_mark_starts_a_line]),
     ("line-end", line_end, {}, (900, 700), ["Noto Sans SC"], [no_mark_ends_a_line]),

@@ -286,11 +286,21 @@ local QUARTO_BOX_RULES = [[
   /* A column is as long as the window allows (`--vertext-column-height`),
      which is right on the page and too long in a box shorter than the page:
      in page mode a callout's text ran 50px past its bottom edge and a tab's
-     past its frame. In a callout or a tab the column takes the strip's own
-     height when that is shorter, rounded down to the cell as the page's is
-     (CLReq 7.1.1.5). The strip is as tall as the box's text area. */
+     past its frame. A column of the strip in a callout or a tab takes the
+     strip's own height when that is shorter, rounded down to the cell as the
+     page's is (CLReq 7.1.1.5), or unrounded where `round()` is not known, as
+     the page's is. The strip is as tall as the box's text area. Only the
+     strip's own columns: a table cell's and a small box's are as long as
+     their text, and their containers have no height to take a share of. */
+  body .callout-body > .vertext > .vertext-column,
+  body .tab-pane > .vertext > .vertext-column {
+    height: min(var(--vertext-column-height,
+                    calc(var(--vertext-column-chars, 34) * var(--vertext-cell, 18px))),
+                100%);
+  }
   @supports (height: round(down, 10px, 3px)) {
-    body .callout .vertext-column, body .tab-pane .vertext-column {
+    body .callout-body > .vertext > .vertext-column,
+    body .tab-pane > .vertext > .vertext-column {
       height: round(down,
         min(var(--vertext-column-height,
                 calc(var(--vertext-column-chars, 34) * var(--vertext-cell, 18px))),
