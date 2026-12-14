@@ -1720,17 +1720,16 @@ nothing in the core may foreclose it.
   all.** `page-geometry` checks every kind and appearance of callout and a
   three-pane tabset of prose, in both modes and both progressions, at
   900x700, with Han text in each (#160). A callout or a tab holding code
-  or an image, a callout nested in another, and Mongolian text in them
-  are not measured, nor where a table's second row lands, which Firefox
-  gets wrong on every page (#164). The cap on a column in a box without
-  `round()` was not run in a browser that lacks it. Safari was not run
-  for any of M24.
-  A callout's accent bar is Quarto's `border-left`, so on a vertical page it
-  stands at the box's left, the end of its reading, not its start. Inline
-  formatting is still flattened: a span inside running text (the crew
-  page's `所司` label), emphasis and links lose their markup. The docs
-  site's crew cards need their stylesheet in logical properties to look
-  right vertically; that change is the site's, after it takes 0.5.0.
+  or an image, a callout nested in another, and Mongolian text in them are
+  not measured, nor where a table's second row lands, which Firefox gets
+  wrong on every page (#164). The cap on a column in a box without
+  `round()` was not run in a browser that lacks it. Safari was not run for
+  any of M24. A callout's accent bar takes Quarto's default colours, not a
+  document's own `$callout-color-*` (#159). Inline formatting is still
+  flattened: a span inside running text (the crew page's `所司` label),
+  emphasis and links lose their markup. The docs site's crew cards need
+  their stylesheet in logical properties to look right vertically; that
+  change is the site's, after it takes 0.5.0.
 
 - **The lesson site built on this engine has not moved to the declared
   measure** (#26). It sets `--vertext-column-height: calc(100% - 2rem)`
