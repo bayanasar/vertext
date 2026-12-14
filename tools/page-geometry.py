@@ -20,7 +20,12 @@ The page POSTs its measurements back and this waits for them in real time
 Usage
 -----
     cargo build --release -p vertext-cli
-    python3 tools/page-geometry.py [--pandoc PATH] [--chrome PATH] [--fonts DIR]
+    python3 tools/page-geometry.py [--pandoc PATH] [--chrome PATH] [--firefox PATH]
+                                   [--fonts DIR] --quarto PATH
+
+A callout and a tabset are Quarto's own nodes, so that case goes through
+`quarto render` instead, with the extension installed as a project installs
+it; without --quarto it fails.
 """
 
 import argparse
@@ -74,7 +79,7 @@ MEASURE = """
 // The faces, and every image decoded: an image not yet drawn is a box of
 // nothing, which fits any column.
 Promise.all([document.fonts.ready,
-             ...[...document.images].map(i => i.decode().catch(() => null))]).then(() => {
+             ...[...document.images].map(i => i.decode().catch(() => null))]).then(async () => {
   const root = getComputedStyle(document.documentElement);
   const cell = parseFloat(root.getPropertyValue('--vertext-cell'));
   // The paragraphs' columns. Each page's title is its fixture's name, Latin,
@@ -212,6 +217,66 @@ Promise.all([document.fonts.ready,
     const r = drawn && drawn.getBoundingClientRect();
     result.anchorReach = r ? [r.left, r.right, innerWidth] : null;
   }
+  // A callout and a tabset as Quarto builds them (#156): each box, the sides
+  // its border is drawn on, its title, and the columns of its text. A
+  // column's height is its computed one, as `heights` is.
+  const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  const columnsIn = e => [...e.querySelectorAll('.vertext-column')].map(c =>
+    [...box(c), parseFloat(getComputedStyle(c).height), c.textContent]);
+  const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const sides = e => {
+    const cs = getComputedStyle(e);
+    return ['Top', 'Right', 'Bottom', 'Left'].filter(side =>
+      cs[`border${side}Style`] !== 'none' && parseFloat(cs[`border${side}Width`]) > 0);
+  };
+  // The title as drawn: the box of its visible text, without the label kept
+  // for screen readers, and not its container, which the header's flex
+  // stretches along the column.
+  const drawn = e => {
+    const range = document.createRange();
+    const texts = [...e.childNodes].filter(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+    if (!texts.length) return null;
+    range.setStartBefore(texts[0]);
+    range.setEndAfter(texts[texts.length - 1]);
+    const r = range.getBoundingClientRect();
+    return [texts.map(n => n.textContent.trim()).join(''), r.left, r.top, r.right, r.bottom];
+  };
+  result.callouts = [...document.querySelectorAll('.callout')].map(c => {
+    const title = c.querySelector('.callout-title-container');
+    const header = c.querySelector('.callout-header');
+    const body = c.querySelector('.callout-body');
+    return {
+      box: box(c),
+      sides: sides(c),
+      clips: getComputedStyle(c).overflow,
+      title: title ? drawn(title) : null,
+      header: header ? box(header) : null,
+      columns: body ? columnsIn(body) : [],
+    };
+  });
+  // Each tabset's tabs and panes, as the page opens and again after a click
+  // on its last tab, which Bootstrap answers by fading the pane in.
+  const tabsets = () => [...document.querySelectorAll('.panel-tabset')].map(t => {
+    const nav = t.querySelector('.nav-tabs');
+    return {
+      tabs: nav ? [...nav.querySelectorAll('.nav-link')].map(a => a.textContent.trim()) : [],
+      nav: nav ? box(nav) : null,
+      // The panes' frame: Quarto draws the border on the tab content, and a
+      // pane itself has neither border nor background.
+      frame: t.querySelector('.tab-content') ? box(t.querySelector('.tab-content')) : null,
+      frameSides: t.querySelector('.tab-content') ? sides(t.querySelector('.tab-content')) : [],
+      panes: [...t.querySelectorAll('.tab-pane')].map(p =>
+        ({ shown: shown(p), box: box(p), columns: shown(p) ? columnsIn(p) : [] })),
+    };
+  });
+  result.tabsets = tabsets();
+  const lastTabs = [...document.querySelectorAll('.panel-tabset .nav-tabs')]
+    .map(n => [...n.querySelectorAll('.nav-link')].pop()).filter(Boolean);
+  if (lastTabs.length) {
+    lastTabs.forEach(a => a.click());
+    await new Promise(done => setTimeout(done, 1000));
+    result.tabsetsAfter = tabsets();
+  }
   fetch('result', { method: 'POST', body: JSON.stringify(result) });
 });
 </script>
@@ -281,6 +346,38 @@ def page(pandoc, work, name, text, meta, body_faces, stylesheet="vertext.css"):
 
 
 FONTS_IN_WORK = {}
+
+
+def quarto_page(quarto, work, name, text, body_faces, stylesheet=None):
+    """A document through `quarto render`, with the extension as a project
+    installs it: a callout and a tabset are Quarto's own nodes, built by
+    Quarto, and the shim that stands in for Quarto elsewhere here builds
+    neither. The page links the stylesheet Quarto copied beside it, so a
+    change to that stylesheet is a `<style>` after it, the CSS `stylesheet`
+    returns given nothing."""
+    project = work / "quarto"
+    if not (project / "_extensions").exists():
+        (project / "_extensions").mkdir(parents=True)
+        shutil.copytree(STYLESHEET.parent, project / "_extensions" / "vertext")
+    source = project / f"{name}.qmd"
+    source.write_text(f"---\ntitle: {name}\nvertext: true\nfilters: [vertext]\n"
+                      f"format: {{vertext-html: default}}\n---\n\n{text}\n", encoding="utf-8")
+    env = dict(os.environ, PATH=f"{BINARY.parent}:{os.environ['PATH']}")
+    done = subprocess.run([quarto, "render", str(source), "--quiet"], cwd=project,
+                          capture_output=True, text=True, env=env, timeout=300)
+    out = project / f"{name}.html"
+    if done.returncode != 0 or not out.exists():
+        sys.exit(f"quarto render failed:\n{done.stderr[-2000:]}")
+    faces = "".join(f'@font-face {{ font-family: "{f}"; src: url("../{p.name}"); }}\n'
+                    for f, p in FONTS_IN_WORK.items())
+    stack = ", ".join(f'"{f}"' for f in body_faces)
+    extra = stylesheet("") if stylesheet else ""
+    html = out.read_text(encoding="utf-8")
+    html = html.replace("</head>", f"<style>{faces}body {{ font-family: {stack}; }}\n"
+                        f"{extra}</style>\n</head>", 1)
+    html = html.replace("</body>", f"{MEASURE}</body>", 1)
+    out.write_text(html, encoding="utf-8")
+    return f"quarto/{name}.html"
 
 
 def built_for(cells):
@@ -1031,6 +1128,112 @@ def boxes_keep_their_places(m, where):
     return fails
 
 
+# A callout and a tabset of prose, as Quarto builds them (#124, #156).
+FRAMED = f"""{PROSE}
+
+::: {{.callout-note}}
+## 注意
+
+標註框裏的中文。{PROSE[:60]}
+:::
+
+::: {{.panel-tabset}}
+## 甲
+
+標籤頁甲的中文。{PROSE[:60]}
+
+## 乙
+
+標籤頁乙的中文。{PROSE[:60]}
+:::
+
+{PROSE}
+"""
+
+
+def columns_inside(columns, outer, cell, what, where):
+    """Each column lies inside `outer` and is a whole number of cells long."""
+    fails = []
+    if not columns:
+        return [f"{where}: {what} has no column"]
+    l0, t0, r0, b0 = outer
+    for l, t, r, b, height, _ in columns:
+        if l < l0 - 0.5 or r > r0 + 0.5 or t < t0 - 0.5 or b > b0 + 0.5:
+            fails.append(f"{where}: a column of {what}, x={l:.0f}..{r:.0f} y={t:.0f}..{b:.0f}, "
+                         f"leaves it, x={l0:.0f}..{r0:.0f} y={t0:.0f}..{b0:.0f}")
+        cells = height / cell
+        if cells < 1 or abs(cells - round(cells)) > 0.01:
+            fails.append(f"{where}: a column of {what} is {height:.2f}px, "
+                         f"{cells:.2f} cells of {cell}px")
+    return fails
+
+
+def frames_kept(m, where):
+    """A callout is a box drawn with a border, its title inside it and before
+    its text, the text in columns inside it. A tabset shows its first pane
+    and hides the other, its tabs before the pane; a click on the last tab
+    shows that pane instead. Every column in them is a whole number of
+    cells long. Under `vertical-rl` "before" is to the right."""
+    fails, cell = [], m["cell"]
+    if len(m["callouts"]) != 1:
+        return [f"{where}: {len(m['callouts'])} callouts on the page, not 1"]
+    c = m["callouts"][0]
+    if not c["sides"]:
+        fails.append(f"{where}: the callout has no border on any side")
+    if not c["title"]:
+        fails.append(f"{where}: the callout has no title")
+    else:
+        text, l, t, r, b = c["title"]
+        L, T, R, B = c["box"]
+        if l < L - 0.5 or r > R + 0.5 or t < T - 0.5 or b > B + 0.5:
+            fails.append(f"{where}: the callout's title, x={l:.0f}..{r:.0f}, leaves the box, "
+                         f"x={L:.0f}..{R:.0f}")
+        if c["columns"] and l < max(col[2] for col in c["columns"]) - 0.5:
+            fails.append(f"{where}: the callout's title, x={l:.0f}..{r:.0f}, is not before "
+                         f"its text, which reaches x={max(col[2] for col in c['columns']):.0f}")
+    if c["header"]:
+        l, t, r, b = c["header"]
+        L, T, R, B = c["box"]
+        if l < L - 0.5 or r > R + 0.5 or t < T - 0.5 or b > B + 0.5:
+            fails.append(f"{where}: the callout's header, x={l:.0f}..{r:.0f} y={t:.0f}..{b:.0f}, "
+                         f"leaves the box, x={L:.0f}..{R:.0f} y={T:.0f}..{B:.0f}")
+    fails += columns_inside(c["columns"], c["box"], cell, "the callout", where)
+    if c["columns"] and "註" not in "".join(col[5] for col in c["columns"]):
+        fails.append(f"{where}: the callout's columns do not hold its text")
+    for moment, tabsets, open_, closed, mark in (("as the page opens", m["tabsets"], 0, 1, "甲"),
+                                                ("after a click on 乙", m.get("tabsetsAfter"), 1, 0,
+                                                 "乙")):
+        if not tabsets or len(tabsets) != 1:
+            fails.append(f"{where}: {len(tabsets or [])} tabsets {moment}, not 1")
+            continue
+        t = tabsets[0]
+        if t["tabs"] != ["甲", "乙"] or len(t["panes"]) != 2:
+            fails.append(f"{where}: {moment} the tabset has tabs {t['tabs']} and "
+                         f"{len(t['panes'])} panes, not 甲, 乙 and 2")
+            continue
+        shown, hidden = t["panes"][open_], t["panes"][closed]
+        if not shown["shown"] or hidden["shown"]:
+            fails.append(f"{where}: {moment} pane {mark} is "
+                         f"{'shown' if shown['shown'] else 'hidden'} and the other "
+                         f"{'shown' if hidden['shown'] else 'hidden'}")
+            continue
+        if not t["frame"] or not t["frameSides"]:
+            fails.append(f"{where}: {moment} the tabset's panes have no frame drawn")
+            continue
+        fails += columns_inside(shown["columns"], t["frame"], cell,
+                                f"the frame of pane {mark}", where)
+        if shown["columns"] and f"頁{mark}" not in "".join(col[5] for col in shown["columns"]):
+            fails.append(f"{where}: {moment} the shown pane's columns do not hold pane {mark}")
+        if not t["nav"] or t["nav"][0] < t["frame"][2] - 0.5:
+            fails.append(f"{where}: {moment} the tabs are not before the frame of pane {mark}, "
+                         f"x={t['frame'][0]:.0f}..{t['frame'][2]:.0f}")
+    if not fails:
+        m["gap"] = (f"a callout bordered on {', '.join(c['sides']).lower()}, its title before "
+                    f"its text; a tabset's two panes in turn, each in whole-cell columns "
+                    f"after its tabs")
+    return fails
+
+
 # A body that sets Latin first: a space is then the Latin face's, which has
 # no vertical metrics, unless the stylesheet sizes the space itself.
 LATIN_FIRST = {"body": ["Noto Sans", "Noto Sans SC"]}
@@ -1049,6 +1252,8 @@ CASES = [
      [heading_drawn_once]),
     ("marks-together", TOGETHER, {}, (900, 700), ["Noto Sans SC"], [marks_together]),
     ("boxes-and-images", BOXED, {}, (900, 700), ["Noto Sans SC"], [boxes_keep_their_places]),
+    ("callout-and-tabset", FRAMED, {}, (900, 700), ["Noto Sans SC"], [frames_kept],
+     {"quarto": True}),
     ("number-affixes", affixes, {}, (900, 700), ["Noto Sans SC"], [numbers_keep_affixes]),
     ("line-start", line_start, {}, (900, 700), ["Noto Sans SC"], [no_mark_starts_a_line]),
     ("line-end", line_end, {}, (900, 700), ["Noto Sans SC"], [no_mark_ends_a_line]),
@@ -1096,10 +1301,17 @@ def main():
     ap.add_argument("--pandoc", default="pandoc")
     ap.add_argument("--chrome")
     ap.add_argument("--firefox", help="also run every case in this Firefox")
+    ap.add_argument("--quarto", help="the Quarto that renders the callout and the tabset; "
+                    "without it those cases fail")
     ap.add_argument("--fonts", default=str(pathlib.Path.home() / ".cache" / "vertext-fonts"))
     args = ap.parse_args()
     if not BINARY.exists():
         sys.exit(f"no binary at {BINARY} -- cargo build --release -p vertext-cli")
+    if args.quarto:
+        found = shutil.which(args.quarto)
+        if not found:
+            sys.exit(f"no quarto at {args.quarto}")
+        args.quarto = str(pathlib.Path(found).resolve())
     browsers = [("chrome", _ps.find_chrome(args.chrome))]
     if args.firefox:
         browsers.append(("firefox", pathlib.Path(args.firefox)))
@@ -1122,7 +1334,14 @@ def main():
         options = options[0] if options else {}
         body = options.get("body", families[:1])
         stylesheet = STYLESHEET.name
-        if "stylesheet" in options:
+        if options.get("quarto"):
+            if not args.quarto:
+                fails.append(f"{name}: needs --quarto, a callout and a tabset are Quarto's")
+                continue
+            m = _ps.measure(browser, work, quarto_page(args.quarto, work, case, text, body,
+                                                       options.get("stylesheet")),
+                            window, kind)
+        if "stylesheet" in options and not options.get("quarto"):
             stylesheet = f"{case}.css"
             (work / stylesheet).write_text(options["stylesheet"](
                 STYLESHEET.read_text(encoding="utf-8")), encoding="utf-8")
@@ -1139,8 +1358,9 @@ def main():
                 continue
             cells = measured[key]
             text, checks = text(cells), [built_for(cells), *checks]
-        m = _ps.measure(browser, work, page(args.pandoc, work, case, text, meta, body,
-                                            stylesheet), window, kind)
+        if not options.get("quarto"):
+            m = _ps.measure(browser, work, page(args.pandoc, work, case, text, meta, body,
+                                                stylesheet), window, kind)
         if m is None:
             fails.append(f"{name}: the page reported nothing within 120s")
             continue
@@ -1175,7 +1395,10 @@ def main():
           "heading is drawn once, its hidden copy takes no more than its empty "
           "line, and a link to it reaches its column; a row of small boxes "
           "begins at the columns' head and follows on, an image in a sentence "
-          "stays in its column and a figure between the columns")
+          "stays in its column and a figure between the columns; a callout keeps "
+          "its border, its header and title inside it and before its text, and a "
+          "tabset its frame, showing one pane at a time and the other after a "
+          "click, each in whole-cell columns")
     if args.firefox:
         print(f"      In Firefox a justified line's end is held to {GECKO_LINE_END:g} cell "
               f"more, its spaces to {GECKO_SPACES:g} cell more: Gecko misplaces a line "

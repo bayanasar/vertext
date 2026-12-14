@@ -397,14 +397,16 @@ jobs:
           firefox-esr --version
 
       # Every case in Chrome and in Firefox: a space was 22.5px in Firefox,
-      # half a cell in Chrome, while this ran in Chrome alone.
+      # half a cell in Chrome, while this ran in Chrome alone. A callout and a
+      # tabset are Quarto's, so that case is rendered with the Quarto above.
       - name: The page keeps CLReq's geometry
         if: ${{ !cancelled() }}
         id: page-geometry
         run: |
           cargo build --release -p vertext-cli
           python3 tools/page-geometry.py --chrome /opt/chrome/chrome-linux64/chrome \
-            --firefox /usr/bin/firefox-esr --fonts /opt/vertext-fonts
+            --firefox /usr/bin/firefox-esr --fonts /opt/vertext-fonts \
+            --quarto "/opt/quarto/quarto-$QUARTO_VERSION/bin/quarto"
 
       # The pause and stop marks never turn, and sit where the face puts them
       # for its region: the Mainland corner, the Taiwan and Hong Kong centre.

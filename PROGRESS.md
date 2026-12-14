@@ -1624,12 +1624,35 @@ nothing in the core may foreclose it.
   in the next entry: red in both browsers before, the header at
   22..382 and 22..427 after, and the corner rounded with the callout's.
 
+- **`page-geometry` measures a callout and a tabset** (#156). They are
+  Quarto's own nodes, which the shim the gate renders with does not
+  build, so this case goes through `quarto render` (`--quarto`, the
+  Quarto CI pins) with the extension installed as a project installs it.
+  In Chrome 152 and Firefox 140, at 900x700: the callout has a border, its
+  header and its title's text inside it, the title before the text, the
+  text in columns inside it, each a whole number of cells; the tabset
+  shows its first pane and hides the other, its tabs before the frame
+  Quarto draws (`.tab-content`, not the pane, which has neither border
+  nor background), the pane's columns inside the frame and whole cells;
+  after a click on the last tab the other pane shows instead. Each part is
+  red, in both browsers, with one change to the page: the callout's border
+  removed, its title put after the text or out of the box, its columns
+  350px long, both panes shown, the first pane kept after the click, the
+  frame's border removed, the tabs put after the frame, and the frame
+  200px long; and the header with the filter before #157. Showing both
+  panes needs `.panel-tabset .tab-content > .tab-pane:not(.active)`:
+  Quarto's Bootstrap hides an inactive pane with `!important`, and a
+  weaker selector changed nothing, so the case passed. The full gate, 25
+  cases in each browser, is green.
+
 ## Not sealed
 
-- **Callouts and tabsets are measured by hand, in Chrome only.** They are
-  Quarto's nodes and need Quarto; `test-extension.sh`, now in CI,
-  checks their HTML, not where a browser puts them. Safari was not run for
-  any of M24.
+- **A callout and a tabset are measured in one case each, Safari not at
+  all.** `page-geometry` checks a `.callout-note` with a title and a
+  two-pane tabset of prose, at one window, in document mode, under
+  `vertical-rl` (#156). A callout of another kind or style, one without a
+  title, a collapsible one, a tabset of more panes, page mode and
+  `vertical-lr` are not measured. Safari was not run for any of M24.
   A callout's accent bar is Quarto's `border-left`, so on a vertical page it
   stands at the box's left, the end of its reading, not its start. Inline
   formatting is still flattened: a span inside running text (the crew
