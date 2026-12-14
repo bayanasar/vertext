@@ -223,9 +223,7 @@ Promise.all([document.fonts.ready,
   // the columns of its text. A column's height is its computed one, as
   // `heights` is.
   const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
-  // A table's cells are measured for their length alone (`short`): where
-  // Firefox puts a table's second row is #164's, not a box's.
-  const columnsIn = e => [...e.querySelectorAll('.vertext-column:not(.vertext-column-cell)')].map(c =>
+  const columnsIn = e => [...e.querySelectorAll('.vertext-column')].map(c =>
     [...box(c), parseFloat(getComputedStyle(c).height), c.textContent]);
   const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const sides = e => {
@@ -286,6 +284,25 @@ Promise.all([document.fonts.ready,
         ({ shown: shown(p), box: box(p), columns: shown(p) ? columnsIn(p) : [] })),
     };
   };
+  // Tables (#164): each one's writing mode and box, and each cell's box, its
+  // place (row, then cell within the row), the columns of its text, and the
+  // length its text needs: its longest column with the cell's padding and
+  // border.
+  result.tables = [...document.querySelectorAll('table.vertext-table')].map(t => ({
+    mode: getComputedStyle(t).writingMode,
+    box: box(t),
+    cells: [...t.querySelectorAll('th, td')].map(c => {
+      const cs = getComputedStyle(c);
+      const columns = [...c.querySelectorAll('.vertext-column')];
+      return {
+        row: c.parentElement.rowIndex, index: c.cellIndex, box: box(c), text: c.textContent,
+        columns: columns.map(col => [...box(col), col.textContent]),
+        needs: Math.max(0, ...columns.map(col => col.getBoundingClientRect().height))
+          + ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth']
+            .reduce((sum, k) => sum + parseFloat(cs[k]), 0),
+      };
+    }),
+  }));
   const settle = () => new Promise(done => setTimeout(done, 1000));
   result.callouts = callouts();
   result.rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -1307,6 +1324,65 @@ def tabset_kept(t, k, cell, where, moment):
     return fails
 
 
+# A table between two paragraphs (#164): a header row, a row with a cell
+# too long for one column and a Latin cell, and a row of short cells.
+TABLE = ("| 名 | 說明 | 英文 |\n|---|---|---|\n"
+         "| 蒙古文 | 這一格的文字比一欄長得多，看它在格子裏怎樣接著排下去："
+         + PROSE[:40] + " | Mongolian script |\n| 漢字 | 短 | Han |\n")
+TABLED = PROSE[:40] + "\n\n" + TABLE + "\n" + PROSE[:40]
+TABLED_BICHIG = ("ᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ\n\n| ᠨᠡᠷ᠎ᠡ | ᠲᠠᠢᠯᠪᠤᠷᠢ |\n|---|---|\n| ᠮᠣᠩᠭᠣᠯ | "
+                 + BICHIG[:120].strip() + " |\n| ᠬᠢᠲᠠᠳ | ᠬᠢᠲᠠᠳ |\n\nᠮᠣᠩᠭᠣᠯ ᠪᠢᠴᠢᠭ")
+
+
+def tables_kept(mode, count):
+    """`count` tables set in `mode`, each cell as long as its text needs or
+    as the longest cell beside it in the same place of another row, its
+    columns inside it, the cells of a row one after another down the column
+    and the rows advancing as the page's columns do (#164)."""
+    def check(m, where):
+        fails = []
+        if len(m["tables"]) != count:
+            return [f"{where}: {len(m['tables'])} tables, not {count}"]
+        for n, t in enumerate(m["tables"], 1):
+            if t["mode"] != mode:
+                fails.append(f"{where}: table {n} is set in {t['mode']}, not {mode}")
+                continue
+            longest = {}
+            for c in t["cells"]:
+                longest[c["index"]] = max(longest.get(c["index"], 0), c["needs"])
+            for c in t["cells"]:
+                what = f"table {n}, cell `{c['text'][:12]}` (row {c['row']}, place {c['index']})"
+                length = c["box"][3] - c["box"][1]
+                if length > longest[c["index"]] + 1:
+                    fails.append(f"{where}: {what} is {length:.0f}px long; its text and the "
+                                 f"longest beside it need {longest[c['index']]:.0f}px")
+                for col in c["columns"]:
+                    if not (col[0] >= c["box"][0] - 0.5 and col[2] <= c["box"][2] + 0.5
+                            and col[1] >= c["box"][1] - 0.5 and col[3] <= c["box"][3] + 0.5):
+                        fails.append(f"{where}: in {what}, the column of `{col[4][:12]}`, "
+                                     f"x={col[0]:.0f}..{col[2]:.0f} y={col[1]:.0f}..{col[3]:.0f}, "
+                                     f"leaves the cell, x={c['box'][0]:.0f}..{c['box'][2]:.0f} "
+                                     f"y={c['box'][1]:.0f}..{c['box'][3]:.0f}")
+            rows = {}
+            for c in t["cells"]:
+                rows.setdefault(c["row"], []).append(c)
+            for r, cells in rows.items():
+                cells.sort(key=lambda c: c["index"])
+                for a, b in zip(cells, cells[1:]):
+                    if b["box"][1] < a["box"][3] - 1:
+                        fails.append(f"{where}: table {n}, row {r}: `{b['text'][:12]}` starts at "
+                                     f"y={b['box'][1]:.0f}, above the end of `{a['text'][:12]}` "
+                                     f"at y={a['box'][3]:.0f}")
+            order = sorted(rows)
+            for ra, rb in zip(order, order[1:]):
+                a, b = rows[ra][0]["box"], rows[rb][0]["box"]
+                if not before(a, b, mode):
+                    fails.append(f"{where}: table {n}: row {ra}, x={a[0]:.0f}..{a[2]:.0f}, is not "
+                                 f"before row {rb}, x={b[0]:.0f}..{b[2]:.0f}, under {mode}")
+        return fails
+    return check
+
+
 def frames_kept(mode):
     """Every callout kept (callout_kept), before and after a click on each
     collapsible one's header; the tabset kept (tabset_kept) as the page
@@ -1376,12 +1452,17 @@ CASES = [
      [heading_drawn_once]),
     ("marks-together", TOGETHER, {}, (900, 700), ["Noto Sans SC"], [marks_together]),
     ("boxes-and-images", BOXED, {}, (900, 700), ["Noto Sans SC"], [boxes_keep_their_places]),
-    ("callouts", FRAMED, {}, (900, 700), ["Noto Sans SC"], [frames_kept("vertical-rl")],
+    ("callouts", FRAMED, {}, (900, 700), ["Noto Sans SC"], [frames_kept("vertical-rl"), tables_kept("vertical-rl", 1)],
      {"quarto": True}),
     ("callouts-page", FRAMED, {"vertext-page": "true"}, (900, 700), ["Noto Sans SC"],
-     [frames_kept("vertical-rl")], {"quarto": True}),
+     [frames_kept("vertical-rl"), tables_kept("vertical-rl", 1)], {"quarto": True}),
     ("callouts-lr", FRAMED, {"vertext-progression": "lr"}, (900, 700), ["Noto Sans SC"],
-     [frames_kept("vertical-lr")], {"quarto": True}),
+     [frames_kept("vertical-lr"), tables_kept("vertical-lr", 1)], {"quarto": True}),
+    ("tables", TABLED, {}, (900, 700), ["Noto Sans SC"], [tables_kept("vertical-rl", 1)]),
+    ("tables-page", TABLED, {"vertext-page": "true"}, (900, 700), ["Noto Sans SC"],
+     [tables_kept("vertical-rl", 1)]),
+    ("tables-bichig", TABLED_BICHIG, {"vertext-progression": "lr"}, (900, 700),
+     ["Noto Sans SC", "Vertext Noto Sans Mongolian"], [tables_kept("vertical-lr", 1)]),
     ("number-affixes", affixes, {}, (900, 700), ["Noto Sans SC"], [numbers_keep_affixes]),
     ("line-start", line_start, {}, (900, 700), ["Noto Sans SC"], [no_mark_starts_a_line]),
     ("line-end", line_end, {}, (900, 700), ["Noto Sans SC"], [no_mark_ends_a_line]),

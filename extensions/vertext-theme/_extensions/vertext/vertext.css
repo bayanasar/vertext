@@ -667,19 +667,21 @@
   font-size: 16px;
 }
 .vertext[data-column-advance="right"] .vertext-table { writing-mode: vertical-lr; }
-/* The table's `vertical-rl` does the row-to-column transposition, but flex
-   directions are writing-mode relative — `flex-direction: column` inside it
-   would run horizontally and lay 蒙古文 out as 文古蒙. The cell resets to
-   horizontal-tb so the slot columns inside behave exactly as they do in the
-   main strip; per-glyph orientation is the slot classes' job, not the
-   container's. */
+/* A cell keeps the table's writing mode. It was once `horizontal-tb`, when
+   the cell was a flex column and `flex-direction` inside a vertical table
+   ran the wrong way; the cell is now a plain block holding its columns, and
+   a `horizontal-tb` cell in a vertical table is an orthogonal flow, whose
+   length along the column Firefox takes from the page rather than from its
+   text: a three-character cell was 627px long in Firefox 140 and 85px in
+   Chrome 152, and the cell after it fell below every column beside the
+   table (#164). In the table's own mode a cell is as long as its text in
+   both. The minimum is a width, as it was. */
 .vertext-cell {
-  writing-mode: horizontal-tb;
   border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
   padding: .4em .5em;
   vertical-align: top;
   text-align: start;
-  min-inline-size: 2.5em;
+  min-width: 2.5em;
 }
 .vertext-row-header .vertext-cell {
   font-weight: 600;

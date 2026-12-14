@@ -1,9 +1,9 @@
 # PROGRESS — vertext
 
 <!-- progress -->
-updated: 2026-12-13
+updated: 2026-12-14
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164)
 <!-- /progress -->
 
 ## What this is
@@ -1714,6 +1714,24 @@ nothing in the core may foreclose it.
   this in Chrome 152 and Firefox 140, every callout with its 5px bar on
   the left and the five kinds' tops one grey; green after.
 
+- **A table is as long as its cells' text in Firefox too** (#164). A cell
+  was `horizontal-tb` inside the table's `vertical-rl`, a choice from when
+  the cell was a flex column. An orthogonal flow like that takes its
+  length along the column from the page in Firefox, not from its text: on
+  a page through pandoc and the filter a three-character cell was 627px
+  long in Firefox 140 and 85px in Chrome 152, so the cell after it fell
+  below the columns beside the table; on a Quarto page the table was 821px
+  long, and in a callout its second row left the box. A cell now keeps the
+  table's writing mode, and is as long as its text in both browsers. Its
+  minimum stays a width. `page-geometry` measures tables: a table of Han
+  text with a long cell and a Latin one in document and page mode, one of
+  Mongolian under `vertical-lr`, and the one in the callout cases. Each
+  cell is no longer than its text or the longest cell in the same place of
+  another row, its columns inside it, the cells of a row one after another
+  down the column, and the rows advancing as the page's columns do. On
+  main's stylesheet all six cases are red in Firefox and green in Chrome;
+  with this, green in both.
+
 ## Not sealed
 
 - **Callouts and tabsets are measured at one window, and Safari not at
@@ -1721,15 +1739,14 @@ nothing in the core may foreclose it.
   three-pane tabset of prose, in both modes and both progressions, at
   900x700, with Han text in each (#160). A callout or a tab holding code
   or an image, a callout nested in another, and Mongolian text in them are
-  not measured, nor where a table's second row lands, which Firefox gets
-  wrong on every page (#164). The cap on a column in a box without
-  `round()` was not run in a browser that lacks it. Safari was not run for
-  any of M24. A callout's accent bar takes Quarto's default colours, not a
-  document's own `$callout-color-*` (#159). Inline formatting is still
-  flattened: a span inside running text (the crew page's `所司` label),
-  emphasis and links lose their markup. The docs site's crew cards need
-  their stylesheet in logical properties to look right vertically; that
-  change is the site's, after it takes 0.5.0.
+  not measured. The cap on a column in a box without `round()` was not run
+  in a browser that lacks it. Safari was not run for any of M24. A
+  callout's accent bar takes Quarto's default colours, not a document's
+  own `$callout-color-*` (#159). Inline formatting is still flattened: a
+  span inside running text (the crew page's `所司` label), emphasis and
+  links lose their markup. The docs site's crew cards need their
+  stylesheet in logical properties to look right vertically; that change
+  is the site's, after it takes 0.5.0.
 
 - **The lesson site built on this engine has not moved to the declared
   measure** (#26). It sets `--vertext-column-height: calc(100% - 2rem)`
