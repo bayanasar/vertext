@@ -71,9 +71,18 @@ void main(List<String> args) async {
       throw StateError(_cargoFailed(triple, environment, result));
     }
 
-    final library = targetDir.resolve(
-      '$triple/release/${code.targetOS.dylibFileName(_library)}',
-    );
+    // cargo's output directory is shared by every configuration of this
+    // package, and only the triple divides it: two builds of one triple at
+    // different Android API levels write the same path. Measured, cargo does
+    // relink when the linker changes, so the second build's library is the
+    // second build's — but that is cargo's behaviour, not this hook's
+    // promise. Copying into this configuration's own output directory makes
+    // the asset the hook returns immutable once it has returned, whatever
+    // else writes to the build directory afterwards.
+    final name = code.targetOS.dylibFileName(_library);
+    final built = File.fromUri(targetDir.resolve('$triple/release/$name'));
+    final library = input.outputDirectory.resolve(name);
+    await built.copy(library.toFilePath());
     output.assets.code.add(
       CodeAsset(
         package: input.packageName,
@@ -166,6 +175,10 @@ Map<String, String> _onlyOnMacOS(OS target) {
 /// Rust and the NDK spell one of the Android triples differently.
 const _ndkTriples = {'armv7-linux-androideabi': 'armv7a-linux-androideabi'};
 
+/// On Windows the NDK's wrappers are batch files; everywhere else they have
+/// no extension.
+final _ndkWrapperSuffix = Platform.isWindows ? '.cmd' : '';
+
 /// The NDK linker for [triple], at the API level the host asked for.
 ///
 /// cargo links an Android target with the NDK's clang, which the NDK ships
@@ -180,11 +193,12 @@ Map<String, String> _androidEnvironment(
   final bin = _androidToolchainBin(input, code);
   final api = code.android.targetNdkApi;
   final ndkTriple = _ndkTriples[triple] ?? triple;
-  final clang = File('${bin.path}/$ndkTriple$api-clang');
+  final wrapper = '$ndkTriple$api-clang$_ndkWrapperSuffix';
+  final clang = File('${bin.path}${Platform.pathSeparator}$wrapper');
   if (!clang.existsSync()) {
     final offered = _androidApiLevels(bin, ndkTriple);
     throw StateError(
-      'vertext: ${bin.path} has no $ndkTriple$api-clang, the linker for '
+      'vertext: ${bin.path} has no $wrapper, the linker for '
       'Android API $api on $triple. '
       '${offered.isEmpty ? 'It holds no clang for $ndkTriple at all, so it is not an NDK '
                 'toolchain directory (an NDK keeps them in '
@@ -195,7 +209,12 @@ Map<String, String> _androidEnvironment(
   }
 
   final variable = triple.replaceAll('-', '_');
-  final archiver = code.cCompiler?.archiver ?? Uri.file('${bin.path}/llvm-ar');
+  final archiver =
+      code.cCompiler?.archiver ??
+      Uri.file(
+        '${bin.path}${Platform.pathSeparator}'
+        'llvm-ar${Platform.isWindows ? '.exe' : ''}',
+      );
   return {
     // cargo's linker for the target, and cc-rs's compiler for any dependency
     // that compiles C of its own. vertext-ffi has none today; one added later
@@ -249,7 +268,10 @@ Directory _androidToolchainBin(BuildInput input, CodeConfig code) {
 /// [ndkTriple], in order.
 List<int> _androidApiLevels(Directory bin, String ndkTriple) {
   if (!bin.existsSync()) return const [];
-  final pattern = RegExp('^${RegExp.escape(ndkTriple)}([0-9]+)-clang\$');
+  final pattern = RegExp(
+    '^${RegExp.escape(ndkTriple)}([0-9]+)-clang'
+    '${RegExp.escape(_ndkWrapperSuffix)}\$',
+  );
   final levels = <int>[];
   for (final entry in bin.listSync()) {
     final match = pattern.firstMatch(_basename(entry));

@@ -132,15 +132,26 @@ bool _linkedAgainstGlibc(Uint8List bytes) => _holds(bytes, 'libc.so.6');
 
 void main() {
   group('the target is the host\'s, not the machine\'s', () {
-    test('Linux x64 is built against glibc, not Android\'s libc', () async {
-      final library = await _libraryFor(
-        targetOS: OS.linux,
-        targetArchitecture: Architecture.x64,
-      );
-      expect(_elfMachine(library), _machineX64);
-      expect(_linkedAgainstGlibc(library), isTrue);
-      expect(_builtForAndroid(library), isFalse);
-    }, timeout: const Timeout(Duration(minutes: 5)));
+    // Only on a Linux x86-64 host: anywhere else this asks for a target the
+    // machine has no cross-toolchain for, and the hook would rightly stop.
+    // Android's x86-64 library is the one this is here to be told apart from,
+    // and that comparison needs both on one machine.
+    test(
+      'Linux x64 is built against glibc, not Android\'s libc',
+      () async {
+        final library = await _libraryFor(
+          targetOS: OS.linux,
+          targetArchitecture: Architecture.x64,
+        );
+        expect(_elfMachine(library), _machineX64);
+        expect(_linkedAgainstGlibc(library), isTrue);
+        expect(_builtForAndroid(library), isFalse);
+      },
+      skip: OS.current == OS.linux && Architecture.current == Architecture.x64
+          ? null
+          : 'the host is not Linux x86-64',
+      timeout: const Timeout(Duration(minutes: 5)),
+    );
 
     for (final (architecture, machine) in [
       (Architecture.arm64, _machineArm64),
