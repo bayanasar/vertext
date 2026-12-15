@@ -1877,8 +1877,9 @@ nothing in the core may foreclose it.
   standard libraries and asserts the NDK is there so the Android cases
   cannot skip; `gate/dart-parity` gained `dart analyze`. Run 268, 6m12s with
   the NDK downloaded. Nothing loads the library on Android in CI: the runner
-  is a container with no `/dev/kvm` and no privileged flag, so it can host
-  neither emulator nor device — checked, not assumed. Run by hand on
+  is a container with no `/dev/kvm` and no privileged flag, so it cannot host
+  an emulator, and no device is attached to that machine or reachable from it
+  for `adb` to use — checked, not assumed. Run by hand on
   c228bdc7: a Flutter application built against the binding and run on an
   Android emulator (API 36, x86-64, `flutter build apk --target-platform
   android-x64`) laid `山川异域，风月同天` out as the same nine slots Linux

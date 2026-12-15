@@ -60,8 +60,9 @@ produced was read back: an ELF for that machine, carrying the NDK's
 pass for it (`test/hook_test.dart`). It says nothing about loading.
 
 Nothing here is run on Android by CI. The runner is a container on one Linux
-machine with no `/dev/kvm` passed into it and no privileged flag, so it can
-host neither an emulator nor a device. An Android run is therefore a person's
+machine with no `/dev/kvm` passed into it and no privileged flag, so it
+cannot host an emulator; and no device is attached to that machine or
+reachable from it, which is what `adb` would need instead. An Android run is therefore a person's
 run, and `PROGRESS.md` records which commit each one ran on: a Flutter
 application calling `layout()` on an Android emulator gave the same slots as
 Linux, and a deliberately mismatched handshake was refused there with both
