@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-22
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167); M35 measures the page's geometry and a mark's cell in WebKit too (#170); M36 mends what WebKit showed: marks after a box stay on its line (#173, #179) and a justified bichig line ends at the column's end (#174)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167); M35 measures the page's geometry and a mark's cell in WebKit too (#170); M36 mends what WebKit showed: marks after a box stay on its line (#173, #179) and a justified bichig line ends at the column's end (#174); the Dart binding builds for Android as well as Linux, and has been run on an Android emulator (#171)
 <!-- /progress -->
 
 ## What this is
@@ -1851,6 +1851,42 @@ nothing in the core may foreclose it.
   Chrome on their own; that Chrome ends by itself when its shot is taken
   (#181).
 
+- **The Dart binding builds for the platform the host asks for, and CI
+  holds it to three Android ABIs** (#171). The build hook refused every
+  target but Linux, so `package:vertext` was reachable from a desktop
+  Flutter app and from nowhere a Flutter app usually goes; nothing in CI
+  built for any other platform, so the Android half could have been written
+  wrong and every gate would still have been green. The hook now maps
+  `(targetOS, targetArchitecture)` to a Rust target — Linux, Android's four
+  ABIs, iOS device and simulator, macOS — links Android through the NDK's
+  per-API clang wrapper, which is how `minSdkVersion` reaches the linker,
+  and stops with what is missing named (`rustup target add <triple>`, a
+  macOS host with Xcode, the NDK, the API levels the NDK does hold) rather
+  than falling back to the host's library or an empty one. cargo's build
+  directory is divided by the platform floor as well as the triple, because
+  two builds of one triple at different API levels wrote one path, and the
+  library is copied into the configuration's own output directory, so what
+  the hook returns cannot be rewritten afterwards. `test/hook_test.dart`
+  runs the hook for each target and reads the library back as a binary: its
+  ELF machine, the NDK's `.note.android.ident`, no glibc soname, and the API
+  level out of that note at 21 and at 35 — 21 tests, of which 11 go red
+  against the hook before this and 2 against a hook that ignores the
+  asked-for API level. `gate/android-toolchain` unpacks NDK r28c, pinned by
+  Google's published sha1 and by the sha256 of the bytes that matched it
+  (the version Flutter 3.47.2 itself defaults to), adds the three ABIs'
+  standard libraries and asserts the NDK is there so the Android cases
+  cannot skip; `gate/dart-parity` gained `dart analyze`. Run 268, 6m12s with
+  the NDK downloaded. Nothing loads the library on Android in CI: the runner
+  is a container with no `/dev/kvm` and no privileged flag, so it can host
+  neither emulator nor device — checked, not assumed. Run by hand on
+  c228bdc7: a Flutter application built against the binding and run on an
+  Android emulator (API 36, x86-64, `flutter build apk --target-platform
+  android-x64`) laid `山川异域，风月同天` out as the same nine slots Linux
+  gives, with the library reporting 0.6.0-dev; with the binding's version
+  set to 0.4.0 and the library left at 0.6.0-dev the same application was
+  refused, naming both. The arm64 library was built and bundled into an APK
+  by hand and loaded nowhere: there is no arm64 device here.
+
 ## Not sealed
 
 - **Inline code is still flattened in a vertical column, and a range is
@@ -1873,6 +1909,17 @@ nothing in the core may foreclose it.
   holding nothing but a mark, warns, and keeps the text alone, with an
   empty slot where each mark stood; `filter-golden` runs such a binary.
   Safari was not run.
+
+- **The binding is built for Apple's targets nowhere, and run on Android
+  only by hand** (#171). iOS and macOS are mapped by the hook and have never
+  been built: Rust emits their code anywhere and links them only on a macOS
+  host, and there is none here. Whether this project gets a macOS runner is
+  Bayanasar's to decide, not this binding's. On Android, CI shows that the
+  library cross-compiles and is the library it claims to be, and nothing
+  more; the emulator run above is one person's, on one ABI, on one API
+  level, and it is not repeated by any gate. armeabi-v7a has been built and
+  never loaded. A phone's own run — a real device, not an emulator — has not
+  happened.
 
 - **Callouts and tabsets are measured at one window, and Safari not at
   all.** `page-geometry` checks every kind and appearance of callout and a

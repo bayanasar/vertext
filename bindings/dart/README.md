@@ -45,9 +45,9 @@ is not a library that has been seen to load and answer.
 |---|---|---|---|---|
 | Linux | x86-64 | `x86_64-unknown-linux-gnu` | CI, every push | CI, every push (`dart test`, `tool/parity.dart`) |
 | Linux | arm64 | `aarch64-unknown-linux-gnu` | never — no arm64 runner | never |
-| Android | arm64-v8a | `aarch64-linux-android` | CI, every push | not in CI — see below |
-| Android | armeabi-v7a | `armv7-linux-androideabi` | CI, every push | not in CI — see below |
-| Android | x86-64 | `x86_64-linux-android` | CI, every push | not in CI — see below |
+| Android | arm64-v8a | `aarch64-linux-android` | CI, every push | bundled into an APK by hand; not loaded — no arm64 device |
+| Android | armeabi-v7a | `armv7-linux-androideabi` | CI, every push | never |
+| Android | x86-64 | `x86_64-linux-android` | CI, every push | by hand, on an emulator — see below |
 | Android | x86 | `i686-linux-android` | never — Flutter stopped asking for it | never |
 | iOS | arm64, device | `aarch64-apple-ios` | never — needs a macOS host | never |
 | iOS | arm64, simulator | `aarch64-apple-ios-sim` | never — needs a macOS host | never |
@@ -61,8 +61,11 @@ pass for it (`test/hook_test.dart`). It says nothing about loading.
 
 Nothing here is run on Android by CI. The runner is a container on one Linux
 machine with no `/dev/kvm` passed into it and no privileged flag, so it can
-host neither an emulator nor a device. Where an Android run has happened, it
-is a person's run, recorded in `PROGRESS.md` with the commit it ran on.
+host neither an emulator nor a device. An Android run is therefore a person's
+run, and `PROGRESS.md` records which commit each one ran on: a Flutter
+application calling `layout()` on an Android emulator gave the same slots as
+Linux, and a deliberately mismatched handshake was refused there with both
+versions named.
 
 Apple's targets are listed because the hook maps them, not because they have
 been built: Rust emits their code anywhere and links them only on macOS,
