@@ -331,8 +331,12 @@ Promise.all([facesSettled(),
     const line = getComputedStyle(e).textDecorationLine;
     return {
       tag: e.tagName.toLowerCase(), href: e.getAttribute('href'), text: e.textContent,
-      inside: boxes.every(r => r.left >= column.left - 0.5 && r.right <= column.right + 0.5
-        && r.top >= column.top - 0.5 && r.bottom <= column.bottom + 0.5),
+      // A box that takes no room draws nothing outside the column: a space
+      // that hangs at a line's end was 0px long and 2px wider than the
+      // column in Firefox 153 (#175).
+      inside: boxes.filter(r => r.width > 0 && r.height > 0)
+        .every(r => r.left >= column.left - 0.5 && r.right <= column.right + 0.5
+          && r.top >= column.top - 0.5 && r.bottom <= column.bottom + 0.5),
       hit: !!hit && e.contains(hit),
       line,
       undecorated: [...e.querySelectorAll('*')]
