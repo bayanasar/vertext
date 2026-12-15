@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Every bracket, quote and pause or stop mark takes one cell along the column,
-in Chrome and in Firefox, whatever kerning the page asks for, alone or beside
+in Chrome, in Firefox and in WebKit, whatever kerning the page asks for, alone or beside
 another mark.
 
 CLReq 6.3.2: a mark between characters usually occupies one em. Whether to
@@ -30,7 +30,12 @@ be one cell to within half a pixel.
 Usage
 -----
     cargo build --release -p vertext-cli
-    python3 tools/cell-advance.py [--chrome PATH] [--firefox PATH] [--fonts DIR]
+    python3 tools/cell-advance.py [--chrome PATH] [--firefox PATH] [--webkit PATH]
+                                  [--fonts DIR]
+
+--webkit is Playwright's WebKit for Linux, its `pw_run.sh`: WebKit's layout
+engine, not Safari. A case is one face on one leg; one a browser is known to
+fail is listed in KNOWN_RED with its issue (tools/known-red.py).
 """
 
 import argparse
@@ -60,6 +65,7 @@ def _load(name, file):
 
 _bg = _load("browser_golden", "browser-golden.py")
 _pg = _load("page_geometry", "page-geometry.py")
+_kr = _load("known_red", "known-red.py")
 
 CELL = 48
 MARKS = "「」『』（）《》〈〉【】〔〕“”‘’、，。．；：！？"
@@ -82,6 +88,13 @@ FACES = [
 PANDOC_BODY = "text-rendering: optimizeLegibility; font-kerning: normal;"
 LEGS = [("plain page", ""), ("pandoc's font-kerning: normal", PANDOC_BODY)]
 WINDOW = (len(MARKS) * 2 * CELL, len(LEGS) * len(FACES) * ROWS * 5 * CELL)
+# Each face on each leg is a case; FACES_LOADED stands for the faces loading,
+# which no list may excuse.
+FACES_LOADED = "the faces load"
+CASES = {FACES_LOADED} | {f"{face}, {leg}" for leg, _ in LEGS for _, face in FACES}
+# (browser, case) to the open issue that tracks why it fails there.
+KNOWN_RED = {
+}
 
 
 def column_html(text):
@@ -156,9 +169,7 @@ def measure(kind, browser, work, name):
                    "--disable-dev-shm-usage", "--hide-scrollbars",
                    f"--window-size={size}", f"--user-data-dir={profile}", url]
     else:
-        # Firefox ignores `--window-size=W,H`: its window stayed 1366x768.
-        command = [str(browser), "--headless", "--no-remote", "--profile", profile,
-                   "-width", str(WINDOW[0]), "-height", str(WINDOW[1]), url]
+        command = _pg._ps.browser_command(kind, browser, profile, WINDOW, url)
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL)
     try:
@@ -173,13 +184,15 @@ def measure(kind, browser, work, name):
 
 
 def problems(report):
-    fails = []
+    """Each case's problems, by case."""
+    found = {case: [] for case in CASES}
     for face in dict.fromkeys(face for _, face in FACES):
         if face not in report["loaded"]:
-            fails.append(f"{face} did not load ({report['loaded']}), so the advances "
-                         f"measured are not that face's")
+            found[FACES_LOADED].append(f"{face} did not load ({report['loaded']}), so the "
+                                       f"advances measured are not that face's")
     for cell in report["cells"]:
         where = f"{cell['mark']} in {cell['face']}, {cell['leg']}"
+        fails = found[f"{cell['face']}, {cell['leg']}"]
         if [text for text, _, _ in cell["slots"]] != ["口", *cell["mark"], "口"]:
             fails.append(f"{where}: the column is not one slot a character: "
                          f"{cell['slots']}")
@@ -188,13 +201,14 @@ def problems(report):
             if abs(advance - CELL) > 0.5:
                 fails.append(f"{where}: {text} ({kind}) takes {advance / CELL:.2f} "
                              f"of a cell")
-    return fails
+    return found
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chrome")
     ap.add_argument("--firefox", help="also run in this Firefox")
+    ap.add_argument("--webkit", help="also run in this WebKit, Playwright's pw_run.sh")
     ap.add_argument("--fonts", default=str(pathlib.Path.home() / ".cache" / "vertext-fonts"))
     args = ap.parse_args()
     if not BINARY.exists():
@@ -202,6 +216,8 @@ def main():
     browsers = [("chrome", _bg.find_chrome(args.chrome))]
     if args.firefox:
         browsers.append(("firefox", pathlib.Path(args.firefox)))
+    if args.webkit:
+        browsers.append(("webkit", pathlib.Path(args.webkit)))
     fonts = _pg.fetch_fonts(pathlib.Path(args.fonts))
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-cell-advance-"))
@@ -209,16 +225,23 @@ def main():
         for path in fonts.values():
             shutil.copy(path, work / path.name)
         (work / "marks.html").write_text(build(fonts), encoding="utf-8")
-        fails, ran = [], []
+        results, ran = {}, []
         for kind, browser in browsers:
             report = measure(kind, browser, work, "marks.html")
             if report is None:
-                fails.append(f"{kind}: the page never reported")
+                results[(kind, FACES_LOADED)] = [f"{kind}: the page never reported"]
                 continue
-            ran.append(report["browser"].rsplit(") ", 1)[-1])
-            fails += [f"{kind}: {f}" for f in problems(report)]
+            agent = report["browser"].rsplit(") ", 1)[-1]
+            # WebKit's user agent ends in Safari's name; what ran is not Safari.
+            ran.append(f"Playwright WebKit on Linux ({agent})" if kind == "webkit" else agent)
+            for case, found in problems(report).items():
+                results[(kind, case)] = [f"{kind}: {f}" for f in found]
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    fails, reds = _kr.settle(results, KNOWN_RED, CASES, {kind for kind, _ in browsers})
+    fails += [f"{browser}: {FACES_LOADED} cannot be a known red ({issue})"
+              for (browser, case), issue in KNOWN_RED.items() if case == FACES_LOADED]
+    _kr.report(reds)
     if fails:
         print(f"FAIL: {len(fails)} problem(s)")
         for f in fails:
@@ -226,7 +249,8 @@ def main():
         sys.exit(1)
     print(f"PASS: each of {len(MARKS)} marks, and each mark of {len(PAIRS)} adjacent "
           f"pairs, takes one cell between two Han characters in {len(FACES)} faces, on "
-          f"a plain page and under font-kerning: normal, in " + " and ".join(ran))
+          f"a plain page and under font-kerning: normal, in " + " and ".join(ran)
+          + (f", but for the {len(reds)} known red case(s) above" if reds else ""))
 
 
 if __name__ == "__main__":

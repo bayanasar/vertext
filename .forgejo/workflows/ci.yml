@@ -56,6 +56,14 @@ jobs:
       # quarto-1.11.9-checksums.txt.
       QUARTO_VERSION: "1.11.9"
       QUARTO_SHA256: "9d037baa3b38ffac7217edca1d2e53760b0fab4d5749220740a32056e03a1530"
+      # Playwright's WebKit build for Debian 12, the image's release: the
+      # revision Playwright 1.66.0 names, and the WebKit version it reports.
+      # Playwright publishes no checksum, so this is the zip's sha256 as first
+      # downloaded; a build replaced under the same revision fails the check
+      # rather than being run.
+      WEBKIT_REVISION: "2405"
+      WEBKIT_VERSION: "27.2"
+      WEBKIT_SHA256: "172ecb20a603f94423cd204c798cfbd17f580833eb0f27cd68b543387d6f080b"
     steps:
       - uses: actions/checkout@v4
 
@@ -396,17 +404,61 @@ jobs:
           apt-get install -y -qq firefox-esr
           firefox-esr --version
 
-      # Every case in Chrome and in Firefox: a space was 22.5px in Firefox,
-      # half a cell in Chrome, while this ran in Chrome alone. A callout and a
-      # tabset are Quarto's, so that case is rendered with the Quarto above.
+      # WebKit, for the same two gates: the engine Safari is built on, which no
+      # gate here had ever run. This is Playwright's Linux build, not Safari:
+      # its font back end, shaping and system faces are not macOS's or iOS's,
+      # so it answers how WebKit lays the boxes out, not how a glyph looks on
+      # an iPhone. The cache key carries the checksum, so a changed pin never
+      # reuses an old unpacking.
+      - name: The pinned WebKit
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v4
+        with:
+          path: /opt/webkit
+          key: playwright-webkit-${{ env.WEBKIT_REVISION }}-debian-12-${{ env.WEBKIT_SHA256 }}
+
+      - name: Unpack WebKit and its libraries
+        if: ${{ !cancelled() }}
+        id: webkit-setup
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          if [ ! -x /opt/webkit/pw_run.sh ]; then
+            curl -sSfL -o /tmp/webkit.zip \
+              "https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/$WEBKIT_REVISION/webkit-debian-12.zip"
+            echo "$WEBKIT_SHA256  /tmp/webkit.zip" | sha256sum -c -
+            mkdir -p /opt/webkit
+            unzip -q /tmp/webkit.zip -d /opt/webkit
+            rm -f /tmp/webkit.zip
+          fi
+          # The bundle names the Debian 12 packages it was linked against, and
+          # installs those missing; like Chrome's, they are not in the cache.
+          /opt/webkit/minibrowser-wpe/install-dependencies.sh --autoinstall > /dev/null
+          wpe=/opt/webkit/minibrowser-wpe
+          missing=$(for binary in "$wpe"/bin/*; do
+            LD_LIBRARY_PATH="$wpe/lib:$wpe/sys/lib" ldd "$binary" | grep "not found"
+          done || true)
+          if [ -n "$missing" ]; then
+            echo "WebKit is missing shared libraries:"
+            echo "$missing"
+            exit 1
+          fi
+          echo "Playwright WebKit $WEBKIT_REVISION (WebKit $WEBKIT_VERSION), Linux, WPE:"
+          /opt/webkit/pw_run.sh --headless --version
+
+      # Every case in Chrome, in Firefox and in WebKit: a space was 22.5px in
+      # Firefox, half a cell in Chrome, while this ran in Chrome alone. A case
+      # a browser is known to fail is listed in the gate with its issue, and
+      # fails the gate the day it passes. A callout and a tabset are Quarto's,
+      # so that case is rendered with the Quarto above.
       - name: The page keeps CLReq's geometry
         if: ${{ !cancelled() }}
         id: page-geometry
         run: |
           cargo build --release -p vertext-cli
           python3 tools/page-geometry.py --chrome /opt/chrome/chrome-linux64/chrome \
-            --firefox /usr/bin/firefox-esr --fonts /opt/vertext-fonts \
-            --quarto "/opt/quarto/quarto-$QUARTO_VERSION/bin/quarto"
+            --firefox /usr/bin/firefox-esr --webkit /opt/webkit/pw_run.sh \
+            --fonts /opt/vertext-fonts --quarto "/opt/quarto/quarto-$QUARTO_VERSION/bin/quarto"
 
       # The pause and stop marks never turn, and sit where the face puts them
       # for its region: the Mainland corner, the Taiwan and Hong Kong centre.
@@ -424,13 +476,14 @@ jobs:
       # Every bracket, quote and pause or stop mark takes one cell along the
       # column, also under `font-kerning: normal`, where Firefox applies the
       # face's proportional metrics and Chrome does not. Measured from the
-      # slots' boxes, in both browsers.
-      - name: Every mark takes one cell, in Chrome and in Firefox
+      # slots' boxes, in all three browsers.
+      - name: Every mark takes one cell, in Chrome, Firefox and WebKit
         if: ${{ !cancelled() }}
         id: cell-advance
         run: |
           python3 tools/cell-advance.py --chrome /opt/chrome/chrome-linux64/chrome \
-            --firefox /usr/bin/firefox-esr --fonts /opt/vertext-fonts
+            --firefox /usr/bin/firefox-esr --webkit /opt/webkit/pw_run.sh \
+            --fonts /opt/vertext-fonts
 
       # MLReq 7.3.1-7.3.4: the Mongolian stem sits on the line's centre, and
       # Han, Latin and digits on the stem, in the face the extension ships, at

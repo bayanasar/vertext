@@ -110,10 +110,16 @@ def page(pandoc, progression, work):
 
 
 def browser_command(kind, browser, profile, window, url):
-    """The command that opens `url` headless in `browser`, a "chrome" or a
-    "firefox" as `kind` says, with a window of `window` pixels. Firefox
-    ignores `--window-size=W,H` and keeps a 1366x768 window, so it is given
-    the width and height as two flags of its own."""
+    """The command that opens `url` headless in `browser`, a "chrome", a
+    "firefox" or a "webkit" as `kind` says, with a window of `window` pixels.
+    Firefox ignores `--window-size=W,H` and keeps a 1366x768 window, so it is
+    given the width and height as two flags of its own. WebKit is Playwright's
+    Linux build, run through its own `pw_run.sh`, which under `--headless`
+    starts the WPE MiniBrowser with complex text forced on, as Playwright
+    does."""
+    if kind == "webkit":
+        return [str(browser), "--headless", f"--size={window[0]}x{window[1]}",
+                f"--user-data-dir={profile}", url]
     if kind == "firefox":
         return [str(browser), "--headless", "--no-remote", "--profile", profile,
                 "-width", str(window[0]), "-height", str(window[1]), url]

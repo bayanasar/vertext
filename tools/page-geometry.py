@@ -21,7 +21,13 @@ Usage
 -----
     cargo build --release -p vertext-cli
     python3 tools/page-geometry.py [--pandoc PATH] [--chrome PATH] [--firefox PATH]
-                                   [--fonts DIR] --quarto PATH
+                                   [--webkit PATH] [--fonts DIR] --quarto PATH
+
+--webkit is Playwright's WebKit for Linux, its `pw_run.sh`. That is WebKit's
+layout engine, not Safari: the font back end, shaping and system faces differ
+from macOS and iOS, and the faces here are the pinned ones in every browser.
+A case a browser is known to fail is listed in KNOWN_RED with its issue
+(tools/known-red.py).
 
 A callout and a tabset are Quarto's own nodes, so that case goes through
 `quarto render` instead, with the extension installed as a project installs
@@ -52,6 +58,9 @@ _spec = importlib.util.spec_from_file_location(
     "progression_scroll", ROOT / "tools" / "progression-scroll.py")
 _ps = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_ps)
+_spec = importlib.util.spec_from_file_location("known_red", ROOT / "tools" / "known-red.py")
+_kr = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_kr)
 
 NOTO = "https://github.com/notofonts/noto-cjk/raw/Sans2.004/Sans/SubsetOTF"
 FONTS = {
@@ -76,9 +85,22 @@ PROSE = "山川异域，风月同天。寄诸佛子，共结来缘。" * 12
 
 MEASURE = """
 <script>
+// Every face the page falls back to, loaded. WebKit asks for a face in the
+// stack only once layout has found a character the faces before it lack, so
+// with a Latin face first `document.fonts.ready` settled before the Han face
+// had begun to load, and the page measured without it. So: lay out, wait a
+// frame, and wait again while any face is still loading.
+const facesSettled = async () => {
+  for (let round = 0; round < 10; round++) {
+    await document.fonts.ready;
+    document.body.getBoundingClientRect();
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+    if (![...document.fonts].some(f => f.status === 'loading')) return;
+  }
+};
 // The faces, and every image decoded: an image not yet drawn is a box of
 // nothing, which fits any column.
-Promise.all([document.fonts.ready,
+Promise.all([facesSettled(),
              ...[...document.images].map(i => i.decode().catch(() => null))]).then(async () => {
   const root = getComputedStyle(document.documentElement);
   const cell = parseFloat(root.getPropertyValue('--vertext-cell'));
@@ -182,6 +204,8 @@ Promise.all([document.fonts.ready,
     // Firefox names a loaded family with its quotes, Chrome without.
     fonts: [...document.fonts].filter(f => f.status === 'loaded')
       .map(f => f.family.replace(/^"|"$/g, '')),
+    // What the stylesheet asks before it justifies a column with Han in it.
+    textJustify: CSS.supports('text-justify: inter-word'),
   };
   // The hidden copies of the headings, kept for the table of contents: the
   // size each heading is drawn at, how far the strips move when the copies
@@ -1050,7 +1074,13 @@ def set_lines(m, where, justify):
 
 
 def justified(m, where):
-    """Every column justified: a page of Mongolian paragraphs."""
+    """Every column justified: a page of Mongolian paragraphs. Where the
+    browser does not apply `text-justify`, as WebKit does not, the stylesheet
+    justifies only a column of bichig alone, so that is what is checked
+    there; `justified_without_text_justify` checks the same in every browser."""
+    if not m["textJustify"]:
+        plain = [not {s[0] for s in spans} & TEXT_KINDS for spans in m["spans"]]
+        return set_lines(m, where, lambda c: plain[c])
     return set_lines(m, where, lambda c: True)
 
 
@@ -1581,11 +1611,27 @@ CASES = [
 ]
 
 
+# (browser, case) to the open issue that tracks why it fails there. Measured
+# in Playwright WebKit 2405 (WebKit 27.2, WPE 2.55.0) on Linux.
+NOWRAP_BREAKS = "WebKit breaks inside a nowrap group before a second closing mark (#173)"
+TRAILING_SPACE = "WebKit ends a justified bichig line 4.3px short of the column (#174)"
+KNOWN_RED = {
+    ("webkit", "beside-a-box"): NOWRAP_BREAKS,
+    ("webkit", "spaces-bichig"): TRAILING_SPACE,
+    ("webkit", "spaces-bichig-latin-first"): TRAILING_SPACE,
+    ("webkit", "doubled-spaces"): TRAILING_SPACE,
+    ("webkit", "doubled-spaces-latin-first"): TRAILING_SPACE,
+    ("webkit", "spaces-bichig-no-text-justify"): TRAILING_SPACE,
+}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pandoc", default="pandoc")
     ap.add_argument("--chrome")
     ap.add_argument("--firefox", help="also run every case in this Firefox")
+    ap.add_argument("--webkit", help="also run every case in this WebKit, Playwright's "
+                    "pw_run.sh")
     ap.add_argument("--quarto", help="the Quarto that renders the callout and the tabset; "
                     "without it those cases fail")
     ap.add_argument("--fonts", default=str(pathlib.Path.home() / ".cache" / "vertext-fonts"))
@@ -1600,6 +1646,8 @@ def main():
     browsers = [("chrome", _ps.find_chrome(args.chrome))]
     if args.firefox:
         browsers.append(("firefox", pathlib.Path(args.firefox)))
+    if args.webkit:
+        browsers.append(("webkit", pathlib.Path(args.webkit)))
     fonts = fetch_fonts(pathlib.Path(args.fonts))
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-geometry-"))
@@ -1610,18 +1658,21 @@ def main():
         FONTS_IN_WORK[family] = path
     for image, (w, h) in IMAGES.items():
         (work / image).write_text(TALL_SVG.format(w=w, h=h), encoding="utf-8")
-    fails, lines = [], []
+    results, lines = {}, []
     measured = {}
     for (kind, browser), (case, text, meta, window, families, checks, *options) in (
             (b, c) for b in browsers for c in CASES):
-        # Chrome's cases keep their names; Firefox's are told apart.
+        # Chrome's cases keep their names; the other browsers' are told apart.
         name = case if kind == "chrome" else f"{kind}: {case}"
         options = options[0] if options else {}
+        # A case that never measured fails the gate whether or not it is a
+        # known red: its problem is not the one the list excuses.
+        unmeasured = results.setdefault((kind, f"{case}, unmeasured"), [])
         body = options.get("body", families[:1])
         stylesheet = STYLESHEET.name
         if options.get("quarto"):
             if not args.quarto:
-                fails.append(f"{name}: needs --quarto, a callout and a tabset are Quarto's")
+                unmeasured.append(f"{name}: needs --quarto, a callout and a tabset are Quarto's")
                 continue
             m = _ps.measure(browser, work, quarto_page(args.quarto, work, case, text, meta, body,
                                                        options.get("stylesheet")),
@@ -1639,7 +1690,7 @@ def main():
                                     kind)
                 measured[key] = probe and round(max(probe["heights"]) / probe["cell"])
             if not measured[key]:
-                fails.append(f"{name}: the probe page reported no column")
+                unmeasured.append(f"{name}: the probe page reported no column")
                 continue
             cells = measured[key]
             text, checks = text(cells), [built_for(cells), *checks]
@@ -1647,25 +1698,29 @@ def main():
             m = _ps.measure(browser, work, page(args.pandoc, work, case, text, meta, body,
                                                 stylesheet), window, kind)
         if m is None:
-            fails.append(f"{name}: the page reported nothing within 120s")
+            unmeasured.append(f"{name}: the page reported nothing within 120s")
             continue
         m["browser"] = kind
         missing = [f for f in families if f not in m["fonts"]]
         if missing:
-            fails.append(f"{name}: {', '.join(missing)} did not load ({m['fonts']}), so "
-                         f"nothing here measured a real glyph")
+            unmeasured.append(f"{name}: {', '.join(missing)} did not load ({m['fonts']}), so "
+                              f"nothing here measured a real glyph")
             continue
-        for check in checks:
-            fails += check(m, name)
+        results[(kind, case)] = [f for check in checks for f in check(m, name)]
         lines.append(f"{name} at {window[0]}x{window[1]}: columns "
                      f"{sorted(set(m['heights']))}px of a {m['cell']}px cell"
                      + (f"; {m['gap']}" if "gap" in m else ""))
     shutil.rmtree(work, ignore_errors=True)
+    fails, reds = _kr.settle(results, KNOWN_RED, {c[0] for c in CASES},
+                             {kind for kind, _ in browsers})
+    _kr.report(reds)
     for line in fails:
         print("FAIL: " + line)
     if fails:
         return 1
-    print(f"PASS in {' and '.join(kind.capitalize() for kind, _ in browsers)}: "
+    named = {"chrome": "Chrome", "firefox": "Firefox", "webkit": "WebKit"}
+    print(f"PASS in {' and '.join(named[kind] for kind, _ in browsers)}"
+          + (f", but for the {len(reds)} known red case(s) above" if reds else "") + ": "
           "every column on a short window is a whole number of cells long, "
           "the lines of a paragraph sit within CLReq's usual gap, and one pitch "
           "apart when they hold only Mongolian or only Latin, a word wider "
