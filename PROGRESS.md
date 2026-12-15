@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-14
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167); M35 measures the page's geometry and a mark's cell in WebKit too (#170)
 <!-- /progress -->
 
 ## What this is
@@ -1767,6 +1767,39 @@ nothing in the core may foreclose it.
   by the version handshake already, and a dev binary from before this is
   caught by its output (see Not sealed).
 
+- **The page's geometry and a mark's cell are measured in WebKit too**
+  (#170). No gate had run WebKit. CI now unpacks Playwright WebKit 2405
+  (WebKit 27.2, WPE 2.55.0), its Linux build for Debian 12, checked against
+  the zip's sha256 (Playwright publishes none, so it is the one first
+  downloaded), with the checksum in the cache key, and prints that version.
+  `page-geometry` runs its 33 cases and `cell-advance` its marks there, as in
+  Chrome and Firefox. This is WebKit's layout engine on Linux, not Safari:
+  the font back end, shaping and system faces are not macOS's or iOS's, and
+  the faces are the pinned ones. `cell-advance` is green. `page-geometry`
+  is red in 6 cases, for two reasons, each with its issue: WebKit breaks
+  inside a group held to a box when a second closing mark follows it, so
+  the mark begins a line (`beside-a-box`, #173), and it ends a justified
+  bichig line 4.3px short of the column (five `spaces-` and
+  `doubled-spaces` cases, #174). A gate may list such a case with its
+  issue (`tools/known-red.py`): it is printed with its problems, a listed
+  case that passes fails the gate, and a case that never measured cannot
+  be listed. Two checks had assumed Chrome or Firefox. The page waited for
+  `document.fonts.ready` once, and WebKit loads a face later in the stack
+  only after layout finds a character it needs, so with a Latin face first
+  the Han face had not loaded when the page measured; it now waits until no
+  face is loading. And a page of bichig with Han words was expected
+  justified in every column, where the stylesheet justifies a column with
+  Han only if `text-justify` is supported, which WebKit does not. Shown red:
+  with `word-spacing` taken off the prose space, `spaces-chinese` is red in
+  WebKit (spaces of 4.7px) as in Chrome and Firefox; with the cells' kerning
+  and trim rule taken out, `cell-advance` is red in Chrome (74) and Firefox
+  (139) and stays green in WebKit, which applies neither; and a green case
+  put on the list fails the gate. Running all three browsers on the page
+  pandoc 3.10 builds also showed the `ranges` check calling a link's slot
+  outside its column in Firefox 153 for a space at a line's end, 0px long
+  and 2px wider than the column; a box that takes no room is now left out
+  (#175).
+
 ## Not sealed
 
 - **Inline code is still flattened in a vertical column, and a range is
@@ -1864,23 +1897,36 @@ nothing in the core may foreclose it.
   or Hong Kong page needs a Taiwan face and its language declared, so CLReq
   2.1.2 is Partial.
 
-- **Justification is measured in Chrome and Firefox, not in WebKit.** The
-  gate sets a page as a browser without `text-justify` would by taking the
-  property out of the stylesheet, but it is still Chrome's or Firefox's
-  justification that runs. Firefox's is off where a line's kept trailing
-  space hangs after boxes: a justified line of bichig ended up to 5.9px past
-  the column's end in Firefox 140 and 7.8px in 153, one ending in a doubled
-  space a space short, and
-  twenty-two 37.13px boxes with `pre-wrap` spaces in plain horizontal text
-  ran 2.27px past (0 with `white-space: normal`, which would join a doubled
-  space; 0 in Chrome either way). The other spaces of the line short by a
-  space differ by up to 1.2px in Firefox 140 and 0.3px in 153. The gate holds
-  a justified line's end in Firefox to half a cell more than in Chrome, its
-  spaces to a tenth of a cell more. Missing: a run in WebKit, which is
-  Safari and every browser on iOS. Chromium 141
-  without `text-justify` stretched only the spaces of a column of bichig
-  alone (#108); a WebKit that stretched anything else there would justify
-  such a column somewhere other than its spaces.
+- **Justification is measured in Chrome, Firefox and Linux WebKit, not in
+  Safari.** Firefox's is off where a line's kept trailing space hangs after
+  boxes: a justified line of bichig ended up to 5.9px past the column's end
+  in Firefox 140 and 7.8px in 153, one ending in a doubled space a space
+  short, and twenty-two 37.13px boxes with `pre-wrap` spaces in plain
+  horizontal text ran 2.27px past (0 with `white-space: normal`, which would
+  join a doubled space; 0 in Chrome either way). The other spaces of the
+  line short by a space differ by up to 1.2px in Firefox 140 and 0.3px in
+  153. The gate holds a justified line's end in Firefox to half a cell more
+  than in Chrome, its spaces to a tenth of a cell more. Playwright WebKit
+  2405 (WebKit 27.2) on Linux, which does not apply `text-justify`, justifies
+  a column of bichig alone and no other, as the stylesheet asks there, but
+  ends every line but the last 4.3px short of the column, its hanging space
+  4.7px past it (#174, a known red). Safari on macOS and iOS was not run.
+
+- **WebKit runs two gates of eight, and Safari none** (#170). Playwright
+  WebKit 2405 (WebKit 27.2) on Linux runs `page-geometry` and
+  `cell-advance`. It has not run:
+  - `browser-golden` (Mongolian shaping in the browser): WebKit not run;
+  - `progression-scroll` (a document opens at its first column): WebKit not run;
+  - `punctuation-ink` (where a mark's ink sits): WebKit not run;
+  - `script-centres` (mixed scripts on the Mongolian centre line): WebKit not run;
+  - `theme-geometry` (the theme's TOC under the text): WebKit not run;
+  - `wasm-caret` (the caret between source and strip): WebKit not run.
+
+  Known reds in WebKit: a second closing mark after a box begins a line
+  (#173), and a justified bichig line ends 4.3px short (#174). Neither
+  overlaps text, puts a character outside its column or misorders columns.
+  Linux WebKit is not Safari: its font back end, shaping and system faces
+  differ, so what an iPhone draws is still unmeasured.
 
 - **The Dart binding builds for Linux only.** Its build hook refuses other
   targets with a message. Android, iOS, macOS and Windows each need a Rust
