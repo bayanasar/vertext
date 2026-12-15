@@ -130,6 +130,29 @@ bool _builtForAndroid(Uint8List bytes) => _holds(bytes, '.note.android.ident');
 /// A glibc library names its libc by soname and an Android one does not.
 bool _linkedAgainstGlibc(Uint8List bytes) => _holds(bytes, 'libc.so.6');
 
+/// The Android API level a library was linked for, out of the NDK's note:
+/// a note named `Android` whose descriptor opens with the level.
+int _androidApiOf(Uint8List bytes) {
+  final name = Uint8List.fromList('Android\u0000'.codeUnits);
+  for (var at = 12; at + name.length + 4 <= bytes.length; at++) {
+    var matched = true;
+    for (var i = 0; i < name.length && matched; i++) {
+      matched = bytes[at + i] == name[i];
+    }
+    if (!matched) continue;
+    final header = ByteData.sublistView(bytes, at - 12, at);
+    // namesz 8 ("Android\0"), and NT_VERSION, which is what the NDK writes.
+    if (header.getUint32(0, Endian.little) != 8) continue;
+    if (header.getUint32(8, Endian.little) != 1) continue;
+    return ByteData.sublistView(
+      bytes,
+      at + name.length,
+      at + name.length + 4,
+    ).getUint32(0, Endian.little);
+  }
+  throw StateError('no Android ident note');
+}
+
 void main() {
   group('the target is the host\'s, not the machine\'s', () {
     // Only on a Linux x86-64 host: anywhere else this asks for a target the
@@ -169,6 +192,28 @@ void main() {
           expect(_elfMachine(library), machine);
           expect(_builtForAndroid(library), isTrue);
           expect(_linkedAgainstGlibc(library), isFalse);
+        },
+        skip: _needsNdk,
+        timeout: const Timeout(Duration(minutes: 5)),
+      );
+    }
+
+    // The API level is not a label: it picks the NDK wrapper, which is how
+    // the floor reaches the linker at all, and the linker records it. Two
+    // levels, because one proves nothing about which way the number
+    // travelled — and because they share a triple, so they are also the pair
+    // whose build directories must not be one.
+    for (final api in [21, 35]) {
+      test(
+        'a library asked for at API $api is linked for API $api',
+        () async {
+          final library = await _libraryFor(
+            targetOS: OS.android,
+            targetArchitecture: Architecture.arm64,
+            targetAndroidNdkApi: api,
+            cCompiler: _ndkCompiler,
+          );
+          expect(_androidApiOf(library), api);
         },
         skip: _needsNdk,
         timeout: const Timeout(Duration(minutes: 5)),

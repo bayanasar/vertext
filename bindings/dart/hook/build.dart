@@ -45,7 +45,9 @@ void main(List<String> args) async {
       );
     }
 
-    final targetDir = input.outputDirectoryShared.resolve('cargo/');
+    final targetDir = input.outputDirectoryShared.resolve(
+      'cargo/${_floorOf(code)}/',
+    );
     final environment = {
       ..._rustupEnvironment(input),
       ..._crossCompileEnvironment(input, code, triple),
@@ -71,14 +73,10 @@ void main(List<String> args) async {
       throw StateError(_cargoFailed(triple, environment, result));
     }
 
-    // cargo's output directory is shared by every configuration of this
-    // package, and only the triple divides it: two builds of one triple at
-    // different Android API levels write the same path. Measured, cargo does
-    // relink when the linker changes, so the second build's library is the
-    // second build's — but that is cargo's behaviour, not this hook's
-    // promise. Copying into this configuration's own output directory makes
-    // the asset the hook returns immutable once it has returned, whatever
-    // else writes to the build directory afterwards.
+    // And the library is copied out of the build directory, which outlives
+    // this build: what the hook returns is then a file in the directory the
+    // runner gave this configuration, and nothing that touches the build
+    // directory afterwards can change it.
     final name = code.targetOS.dylibFileName(_library);
     final built = File.fromUri(targetDir.resolve('$triple/release/$name'));
     final library = input.outputDirectory.resolve(name);
@@ -97,6 +95,21 @@ void main(List<String> args) async {
     ]);
   });
 }
+
+/// The platform floor the host asked for, as a directory name.
+///
+/// cargo divides its build directory by target triple and by nothing else,
+/// and `outputDirectoryShared` is shared by every configuration of this
+/// package. The floor — Android's API level, Apple's deployment target —
+/// changes the library without changing the triple, so two builds that
+/// differ only in it would write one path, and whichever finished last would
+/// be the library both of them handed back. It divides the directory too.
+String _floorOf(CodeConfig code) => switch (code.targetOS) {
+  OS.android => 'android-api${code.android.targetNdkApi}',
+  OS.iOS => 'ios-${code.iOS.targetVersion}-${code.iOS.targetSdk}',
+  OS.macOS => 'macos-${code.macOS.targetVersion}',
+  final os => os.name,
+};
 
 /// The Rust target triple for the operating system and architecture the host
 /// asked for.
