@@ -64,6 +64,15 @@ jobs:
       WEBKIT_REVISION: "2405"
       WEBKIT_VERSION: "27.2"
       WEBKIT_SHA256: "172ecb20a603f94423cd204c798cfbd17f580833eb0f27cd68b543387d6f080b"
+      # The NDK the binding's Android libraries are linked by, pinned like
+      # everything else a result depends on. Two digests, because Google
+      # publishes only the first: the sha1 is the value in its own
+      # repository2-3.xml, which ties the bytes to the vendor, and the sha256
+      # was computed from the bytes whose sha1 matched, which ties them to
+      # this file. A download has to satisfy both.
+      NDK_VERSION: "r28c"
+      NDK_SHA1: "a7b54a5de87fecd125a17d54f73c446199e72a64"
+      NDK_SHA256: "dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f"
     steps:
       - uses: actions/checkout@v4
 
@@ -560,6 +569,67 @@ jobs:
           path: /opt/dart-sdk
           key: dart-sdk-${{ env.DART_VERSION }}-${{ env.DART_SHA256 }}-linux-x64
 
+      # A Flutter application's destination is a phone, so the binding's
+      # Android libraries are built here. What that can and cannot show is
+      # worth stating once: this runner is a container on one Linux machine,
+      # `/dev/kvm` is not passed into it and it is not privileged, so it can
+      # host neither an emulator nor a device. Everything below is "the
+      # library cross-compiles and is the library it claims to be". Loading it
+      # is a person's run, recorded in PROGRESS.md.
+      #
+      # The NDK is ~722MB down and ~2.2GB unpacked, an order more than the
+      # browser or the Dart SDK. It is cached by the same rule — the key
+      # carries the digests, so a restore inherits a verified download — and
+      # the step says in its status which of the two happened. If the
+      # instance's cache cannot hold an entry that size, every run pays the
+      # download, and this step is the one to narrow.
+      - name: The pinned Android NDK
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v4
+        with:
+          path: /opt/android-ndk
+          key: android-ndk-${{ env.NDK_VERSION }}-${{ env.NDK_SHA256 }}-linux-x86_64
+
+      - name: The Android toolchain, and the ABIs' standard libraries
+        if: ${{ !cancelled() }}
+        id: android-toolchain
+        run: |
+          if [ ! -x /opt/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang ]; then
+            curl -sSfL -o /tmp/ndk.zip \
+              "https://dl.google.com/android/repository/android-ndk-$NDK_VERSION-linux.zip"
+            # Both digests, and the note before the exit, for the same reason
+            # the Dart SDK's step writes its own: a mismatch is what a reader
+            # most needs the status to say.
+            if echo "$NDK_SHA1  /tmp/ndk.zip" | sha1sum -c - > /tmp/ndk-checksum 2>&1 &&
+               echo "$NDK_SHA256  /tmp/ndk.zip" | sha256sum -c - >> /tmp/ndk-checksum 2>&1; then
+              echo "note=downloaded, sha1 and sha256 both checked" >> "$GITHUB_OUTPUT"
+              cat /tmp/ndk-checksum
+            else
+              echo "note=checksum mismatch: $(tail -1 /tmp/ndk-checksum)" >> "$GITHUB_OUTPUT"
+              cat /tmp/ndk-checksum
+              exit 1
+            fi
+            unzip -q /tmp/ndk.zip -d /tmp/ndk-unpacked
+            mv "/tmp/ndk-unpacked/android-ndk-$NDK_VERSION" /opt/android-ndk
+            rm -rf /tmp/ndk.zip /tmp/ndk-unpacked
+          else
+            echo "note=restored from the cache keyed by the digests" >> "$GITHUB_OUTPUT"
+          fi
+          # A cached NDK was checked when its key was written; it must still
+          # be the release the key names.
+          grep -q "Pkg.Revision" /opt/android-ndk/source.properties
+          sed -n 's/^Pkg.ReleaseName *= *//p' /opt/android-ndk/source.properties | grep -qx "$NDK_VERSION"
+          # `rustup target add` writes into RUSTUP_HOME, which on this image is
+          # a volume shared with every other repository's jobs. It only adds a
+          # target directory to the toolchain they already use — unlike
+          # `rustup default`, which once changed the toolchain under a job
+          # that was running — but it is a write outside this checkout, and
+          # the next person to read this step should know that.
+          rustup target add \
+            aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          rustup target list --installed
+          echo "VERTEXT_ANDROID_NDK=/opt/android-ndk" >> "$GITHUB_ENV"
+
       - name: The Dart binding cuts text the way the page does
         if: ${{ !cancelled() }}
         id: dart-parity
@@ -590,6 +660,11 @@ jobs:
           cargo build --release -p vertext-cli
           cd bindings/dart
           dart pub get --enforce-lockfile
+          dart analyze
+          # The Android targets in test/hook_test.dart skip themselves when no
+          # NDK is named, which would read as a pass. Here they must run, so
+          # the condition they skip on is asserted instead of trusted.
+          test -x "$VERTEXT_ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
           dart test
           dart run tool/parity.dart
 
