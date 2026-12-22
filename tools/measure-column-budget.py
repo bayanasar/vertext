@@ -43,6 +43,10 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 FILTER = ROOT / "extensions" / "vertext" / "vertext.lua"
 STYLESHEET = ROOT / "extensions" / "vertext" / "vertext.css"
@@ -167,19 +171,23 @@ def measure(chrome, mode, html, width, height, work, tag="sample", cjk_font=None
 {html}
 <script>{MEASURE}</script>
 """, encoding="utf-8")
-    done = subprocess.run(
-        [str(chrome), "--headless", "--disable-gpu", "--no-sandbox",
-         "--force-device-scale-factor=1", "--hide-scrollbars",
-         # A page and a font both on file:// are different origins to Chrome,
-         # and the font is refused without this; the time budget lets the
-         # measurement wait for `document.fonts.ready` before the DOM is dumped.
-         "--allow-file-access-from-files", "--virtual-time-budget=10000",
-         f"--window-size={width},{height}", "--dump-dom", page.as_uri()],
-        capture_output=True, text=True, timeout=180)
-    found = re.search(r'data-measured="([^"]*)"', done.stdout)
+    dom, errors = page.with_suffix(".dom"), page.with_suffix(".log")
+    command = [
+        "sh", "-c", 'out=$1 err=$2; shift 2; exec "$@" >"$out" 2>"$err"', "sh",
+        str(dom), str(errors),
+        str(chrome), "--headless", "--disable-gpu", "--no-sandbox",
+        "--force-device-scale-factor=1", "--hide-scrollbars",
+        # A page and a font both on file:// are different origins to Chrome,
+        # and the font is refused without this; the time budget lets the
+        # measurement wait for `document.fonts.ready` before the DOM is dumped.
+        "--allow-file-access-from-files", "--virtual-time-budget=10000",
+        f"--window-size={width},{height}", "--dump-dom", page.as_uri()]
+    with browser_process.opened(command) as process:
+        process.wait(timeout=180)
+    found = re.search(r'data-measured="([^"]*)"', dom.read_text(encoding="utf-8"))
     if not found:
         raise SystemExit(f"no measurement came back for {mode} {width}x{height}:\n"
-                         f"{done.stderr[-1500:]}")
+                         f"{errors.read_text('utf-8', 'replace')[-1500:]}")
     import html as htmllib
     return json.loads(htmllib.unescape(found.group(1)))
 

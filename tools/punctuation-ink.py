@@ -21,11 +21,14 @@ face.
 For each mark and each style this sets `口<mark>口` exactly as the binary
 renders it, with the shipped stylesheet and a pinned face (Noto Sans SC for
 the Mainland, TC for the centred style), at a 96px cell, and screenshots it in
-headless Chrome. The frame of the mark is known without asking the page: along
-the line it is the second cell from the column's top, and across the line it
-is centred on the ink of the `口` beside it, which is drawn centred in its
-em square. The mark's ink is then located in that frame, as fractions from
-the frame's left and top edges, and checked against its style:
+each browser it is given. The frame of the mark is known without asking the
+page: along the line it is the second cell from the column's top, and across
+the line it is centred on the ink of the `口` beside it, which is drawn centred
+in its em square. A browser may draw every character off the cell it takes, as
+WebKit on Linux does: that is a problem of its own, reported once for the page,
+and the frames are then moved as far, so that each mark is still judged. The
+mark's ink is located in that frame, as fractions from the frame's left and top
+edges, and checked against its style:
 
   * Mainland: the ink to the right of centre, and a short mark's ink in the
     upper half (GB/T 15834: below the character it follows, to the right);
@@ -40,20 +43,22 @@ Noto Sans TC. A quote turned on its side, or standing in its horizontal form,
 lands far from either. They are set twice: with the shipped stylesheet, and
 with every `text-orientation: mixed` in it turned into `sideways`, which is
 what a browser on Unicode 15's data does to a quote left to `mixed`
-(`as_unicode_15`), as Firefox 140 and Chromium 141 do. Chrome 152 alone
-would draw the face's form either way.
+(`as_unicode_15`), as Firefox 140 and Chromium 141 do. Chrome 152 would draw
+the face's form either way.
 
-Run with --report to print every measurement instead of judging it.
+Run with --report to print every measurement as well.
 
 Usage
 -----
     cargo build --release -p vertext-cli
-    python3 tools/punctuation-ink.py [--chrome PATH] [--fonts DIR] [--report]
+    python3 tools/punctuation-ink.py [--chrome PATH] [--firefox PATH] [--webkit PATH]
+                                     [--fonts DIR] [--report]
+
+--webkit is Playwright's WebKit for Linux, its `pw_run.sh`, not Safari.
 """
 
 import argparse
 import importlib.util
-import json
 import pathlib
 import re
 import shutil
@@ -75,6 +80,8 @@ def _load(name, file):
 
 _bg = _load("browser_golden", "browser-golden.py")
 _pg = _load("page_geometry", "page-geometry.py")
+_ps = _pg._ps
+_kr = _pg._kr
 
 CELL = 96
 MARKS = "、，。．；：！？"
@@ -95,6 +102,13 @@ QUOTE_STYLES = [
     ("bracket", "zh-CN", "Noto Sans CJK SC"),
     ("corner", "zh-Hant", "Noto Sans TC"),
 ]
+# Where the ink of the 口 before each mark is centred along the line, as a
+# fraction of its cell from the cell's start: measured in Chrome and Firefox,
+# where it is the same to within 0.01 in all three faces. Further off than
+# REFERENCE_SLACK, two pixels, the browser does not draw a character in the
+# cell it gave it. That is a problem of its own, and the marks are then judged
+# in frames moved as far, against the characters they stand beside.
+REFERENCE, REFERENCE_SLACK = 0.54, 0.02
 BOX_W, BOX_H = 3 * CELL, 4 * CELL
 TOP = CELL // 2
 
@@ -126,7 +140,6 @@ def build(fonts, marks=MARKS, styles=STYLES, extra_css="", hide_marks=False,
             cells.append((style, lang, face, mark, column_html(f"口{mark}口")))
     faces = "".join(f'@font-face {{ font-family: "{f}"; src: url("{p.name}"); }}\n'
                     for f, p in fonts.items())
-    used = list(dict.fromkeys(face for _, _, face in styles))
     body = "".join(
         f'<div class="box"{f" lang={lang}" if lang else ""} '
         f'style="font-family: &quot;{face}&quot;">{html}</div>'
@@ -142,21 +155,10 @@ body {{ display: grid; grid-template-columns: repeat({len(marks)}, {BOX_W}px); }
 .box .vertext {{ position: absolute; top: {TOP}px; right: 0; padding: 0; border: 0;
                  gap: 0; min-block-size: 0; overflow: visible; }}
 {".vertext-column > :nth-child(2) { visibility: hidden; }" if hide_marks else ""}
-#unproven {{ position: fixed; inset: 0; background: #000; }}
 {extra_css}
 </style>
 {body}
-<div id="unproven"></div>
-<script>
-// Black until this load has every face the marks are set in, so a screenshot
-// taken in any other face shows nothing to judge rather than marks to pass.
-document.fonts.ready.then(() => {{
-  const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family);
-  if ({json.dumps(used)}.every(f => loaded.includes(f))) document.getElementById('unproven').remove();
-  fetch('result', {{ method: 'POST', body: JSON.stringify(loaded) }});
-}});
-</script>
-"""
+{_bg.COVER}"""
     return cells, page
 
 
@@ -179,12 +181,13 @@ def ink(rows, blank, channels, x0, y0, x1, y1):
 
 def dark(rows, channels, x0, y0, x1, y1):
     """The bounding box of dark pixels, for the reference character."""
-    xs = [x for y in range(max(0, y0), min(len(rows), y1))
-          for x in range(max(0, x0), x1)
-          if min(rows[y][x * channels:x * channels + 3]) < 128]
-    if not xs:
+    found = [(x, y) for y in range(max(0, y0), min(len(rows), y1))
+             for x in range(max(0, x0), x1)
+             if min(rows[y][x * channels:x * channels + 3]) < 128]
+    if not found:
         return None
-    return min(xs), max(xs) + 1
+    xs, ys = zip(*found)
+    return min(xs), min(ys), max(xs) + 1, max(ys) + 1
 
 
 def measure(rows, blank, channels, index, columns=len(MARKS)):
@@ -194,7 +197,12 @@ def measure(rows, blank, channels, index, columns=len(MARKS)):
     ref = dark(rows, channels, bx, by + TOP, bx + BOX_W, by + TOP + CELL)
     if ref is None:
         return None, "the reference character drew nothing"
-    fx0, fy0 = (ref[0] + ref[1]) / 2 - CELL / 2, by + TOP + CELL
+    # Its place along the line is read where the marks are hidden, half a cell
+    # further, so that one drawn past its own cell is seen whole.
+    whole = dark(blank, channels, bx, by, bx + BOX_W, by + TOP + CELL * 3 // 2)
+    off = ((whole[1] + whole[3]) / 2 - (by + TOP)) / CELL - REFERENCE
+    moved = off if abs(off) > REFERENCE_SLACK else 0
+    fx0, fy0 = (ref[0] + ref[2]) / 2 - CELL / 2, by + TOP + CELL + moved * CELL
     got = ink(rows, blank, channels, bx, by, bx + BOX_W, by + BOX_H)
     if got is None:
         return None, "the mark drew nothing"
@@ -204,6 +212,8 @@ def measure(rows, blank, channels, index, columns=len(MARKS)):
         "cy": ((y0 + y1) / 2 - fy0) / CELL,
         "w": (x1 - x0) / CELL,
         "h": (y1 - y0) / CELL,
+        "off": off,
+        "moved": moved,
     }, None
 
 
@@ -254,39 +264,75 @@ def judge_quote(style, mark, m):
             f"{want[2]:.2f} x {want[3]:.2f}"]
 
 
-def quote_problems(fonts, work, base, chrome, stylesheet, tag, report):
-    """Set the quotes with `stylesheet`, and judge each one's ink."""
-    shots = []
+def shots(kind, browser, fonts, work, tag, marks, styles, extra_css, stylesheet):
+    """The cells of one page, and its two pictures: with the marks, and with
+    them hidden. Each page stays black until its own load has every face the
+    marks are set in, and `shoot` raises NoShot on one that is: ink alone
+    cannot tell the pinned faces from another CJK face that is installed."""
+    faces = list(dict.fromkeys(face for _, _, face in styles))
+    pictures = []
     for hide in (False, True):
-        cells, html = build(fonts, QUOTES, QUOTE_STYLES, hide_marks=hide,
-                            stylesheet=stylesheet)
-        name = f"quotes-{tag.replace(' ', '-')}{int(hide)}"
-        page, png = work / f"{name}.html", work / f"{name}.png"
+        cells, html = build(fonts, marks, styles, extra_css, hide, stylesheet)
+        page = work / f"{tag.replace(' ', '-')}{int(hide)}.html"
         page.write_text(html, encoding="utf-8")
-        _bg.shoot(chrome, f"{base}/{page.name}", png,
-              len(QUOTES) * BOX_W, len(QUOTE_STYLES) * BOX_H)
-        shots.append(_bg.read_png(png))
-    (_, _, rows, channels), (_, _, blank, _) = shots
-    fails = []
-    for hide, (_, _, shot, _) in zip((False, True), shots):
-        if min(shot[0][:3]) < 200:
-            return [f"{tag}: the screenshot{' with the quotes hidden' if hide else ''} "
-                    f"was taken before its faces loaded, or without them"]
+        picture, _ = _bg.shoot(kind, browser, page, faces, work / f"{kind}-{page.stem}.png",
+                               len(marks) * BOX_W, len(styles) * BOX_H)
+        pictures.append(picture)
+    return cells, pictures
+
+
+def pages(css):
+    """The three pages, by case: marks, styles, stylesheet and what judges
+    them. The quotes are set as shipped and as a browser on Unicode 15 would."""
+    shipped = STYLESHEET.read_text(encoding="utf-8")
+    return {
+        "marks": (MARKS, STYLES, shipped, judge),
+        "quotes shipped": (QUOTES, QUOTE_STYLES, shipped, judge_quote),
+        "quotes as Unicode 15": (QUOTES, QUOTE_STYLES, as_unicode_15(shipped + css),
+                                 judge_quote),
+    }
+
+
+def problems(kind, browser, fonts, work, css, case, report):
+    """Everything wrong with one page in one browser."""
+    marks, styles, stylesheet, judged = pages(css)[case]
+    said = f"{_ps.NAMES[kind]}: {case}"
+    try:
+        cells, ((_, _, rows, channels), (_, _, blank, _)) = shots(
+            kind, browser, fonts, work, case, marks, styles, css, stylesheet)
+    except _bg.NoShot as problem:
+        return [f"{said}: {problem}"]
+    fails, moved = [], []
     for i, (style, lang, face, mark, _) in enumerate(cells):
-        where = f"{tag}: {mark} {style} ({lang or 'no lang'}, {face})"
-        m, problem = measure(rows, blank, channels, i, len(QUOTES))
+        where = f"{said}: {mark} {style} ({lang or 'no lang'}, {face})"
+        m, problem = measure(rows, blank, channels, i, len(marks))
         if problem:
             fails.append(f"{where}: {problem}")
             continue
         report.append(f"{where}: centre ({m['cx']:.2f}, {m['cy']:.2f}), "
-                      f"{m['w']:.2f} x {m['h']:.2f} of the frame")
-        fails += [f"{where}: {f}" for f in judge_quote(style, mark, m)]
+                      f"{m['w']:.2f} x {m['h']:.2f} of the frame, after a 口 "
+                      f"{m['off']:+.2f} from its place")
+        if m["moved"]:
+            moved.append(m["moved"])
+        fails += [f"{where}: {f}" for f in judged(style, mark, m)]
+    if moved:
+        fails.append(f"{said}: {len(moved)} of the {len(cells)} characters before a mark are "
+                     f"drawn {min(moved):+.2f} to {max(moved):+.2f} of a cell along the line "
+                     f"from the cell they take")
     return fails
+
+
+# WebKit on Linux draws every upright character of a vertical line, and with it
+# every mark, from its horizontal origin: 0.12 em too far along the line and
+# 0.06 em too far to the right, on a page without vertext too.
+VERTICAL_ORIGIN = _kr.Known("WebKit on Linux ignores a face's vertical origin (#187)",
+                            r": (\d+) of the \1 characters .* drawn \+0\.13 to \+0\.13 of", 1)
+KNOWN_RED = {("webkit", case): VERTICAL_ORIGIN for case in pages("")}
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--chrome")
+    _ps.add_browsers(ap)
     ap.add_argument("--fonts", default=str(pathlib.Path.home() / ".cache" / "vertext-fonts"))
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--keep", action="store_true")
@@ -294,65 +340,34 @@ def main():
     args = ap.parse_args()
     if not BINARY.exists():
         sys.exit(f"no binary at {BINARY} -- cargo build --release -p vertext-cli")
-    chrome = _bg.find_chrome(args.chrome)
+    browsers = _ps.browsers(args, _bg.find_chrome)
     fonts = _pg.fetch_fonts(pathlib.Path(args.fonts))
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-punctuation-"))
-    for path in fonts.values():
-        shutil.copy(path, work / path.name)
-    shots, fails, report = [], [], []
-    shipped = STYLESHEET.read_text(encoding="utf-8") + args.css
-    legs = [("shipped", shipped), ("as Unicode 15", as_unicode_15(shipped))]
-    with _bg.serve(work) as base:
-        for hide in (False, True):
-            cells, html = build(fonts, extra_css=args.css, hide_marks=hide)
-            page, png = work / f"marks{int(hide)}.html", work / f"marks{int(hide)}.png"
-            page.write_text(html, encoding="utf-8")
-            _bg.shoot(chrome, f"{base}/{page.name}", png,
-                      len(MARKS) * BOX_W, len(STYLES) * BOX_H)
-            shots.append(_bg.read_png(png))
-        for tag, stylesheet in legs:
-            fails += quote_problems(fonts, work, base, chrome, stylesheet, tag, report)
-    (width, height, rows, channels), (_, _, blank, _) = shots
-
-    # Ink alone cannot tell the pinned faces from any other CJK face that
-    # happens to be installed: the marks would land somewhere and be judged.
-    # Each page stays black until its own load has every face, so a shot in
-    # another face has no white to find; and the same page, served again,
-    # names the faces that loaded.
-    for hide, (_, _, shot, _) in zip((False, True), shots):
-        if min(shot[0][:3]) < 200:
-            fails.append(f"the screenshot{' with the marks hidden' if hide else ''} "
-                         f"was taken before its faces loaded, or without them")
-    loaded = _pg._ps.measure(chrome, work, "marks0.html",
-                             (len(MARKS) * BOX_W, len(STYLES) * BOX_H))
-    for face in dict.fromkeys(face for _, _, face in STYLES):
-        if loaded is None or face not in loaded:
-            fails.append(f"{face} did not load ({loaded}), so the ink measured is "
-                         f"not that face's")
-    for i, (style, lang, face, mark, _) in enumerate(cells):
-        where = f"{mark} {style} ({lang or 'no lang'}, {face})"
-        m, problem = measure(rows, blank, channels, i)
-        if problem:
-            fails.append(f"{where}: {problem}")
-            continue
-        report.append(f"{where}: centre ({m['cx']:.2f}, {m['cy']:.2f}), "
-                      f"{m['w']:.2f} x {m['h']:.2f} of the frame")
-        fails += [f"{where}: {f}" for f in judge(style, mark, m)]
-    if args.keep:
-        print(f"page and screenshot left in {work}")
-    else:
-        shutil.rmtree(work, ignore_errors=True)
+    results, report = {}, []
+    try:
+        for path in fonts.values():
+            shutil.copy(path, work / path.name)
+        for (kind, browser), case in ((b, c) for b in browsers for c in pages("")):
+            results[(kind, case)] = problems(kind, browser, fonts, work, args.css, case, report)
+    finally:
+        if args.keep:
+            print(f"pages and screenshots left in {work}")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
     if args.report:
         print("\n".join(report))
-        return 0
+    fails, reds = _kr.settle(results, KNOWN_RED, set(pages("")), {kind for kind, _ in browsers})
+    _kr.report(reds)
     for f in fails:
         print("FAIL: " + f)
     if fails:
         return 1
-    print(f"PASS: none of the {len(MARKS)} pause and stop marks turns, and each sits "
-          f"where its style puts it, in {len(STYLES)} language settings; the "
-          f"{len(QUOTES)} curly quotes take the face's vertical form in "
+    print(f"PASS in {_ps.named(browsers)}"
+          + (f", but for the {len(reds)} known red case(s) above" if reds else "") + ": "
+          f"none of the {len(MARKS)} pause and stop marks "
+          f"turns, and each sits where its style puts it, in {len(STYLES)} language "
+          f"settings; the {len(QUOTES)} curly quotes take the face's vertical form in "
           f"{len(QUOTE_STYLES)} faces, also where the browser would turn what "
           f"`mixed` leaves to it")
     return 0

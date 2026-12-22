@@ -56,10 +56,15 @@ than as marks in the right places is layer 3 of #7, and it is a person.
 Usage
 -----
     cargo build --release -p vertext-cli
-    python3 tools/browser-golden.py
+    python3 tools/browser-golden.py [--chrome PATH] [--firefox PATH] [--webkit PATH]
     python3 tools/browser-golden.py --keep   # leave the pages and PNGs behind
 
 Needs a Chrome. Point --chrome at it, or let it search ~/.cache/puppeteer.
+--webkit is Playwright's WebKit for Linux, its `pw_run.sh`, not Safari. The two
+renders are always of one browser, so no antialiasing is compared with another.
+
+Other gates that read ink take their pictures through this file: `COVER` at the
+end of the page, then `shoot`, then `read_png`'s rows.
 No Python packages: the PNG is decoded with zlib from the standard library.
 """
 
@@ -82,10 +87,24 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 BINARY = ROOT / "target" / "release" / "vertext"
 STYLESHEET = ROOT / "extensions" / "vertext" / "vertext.css"
 
-_spec = importlib.util.spec_from_file_location(
-    "shaping_golden", ROOT / "tools" / "shaping-golden.py")
-_sg = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_sg)
+FONT = ROOT / "goldens" / "fonts" / "NotoSansMongolian-Regular.ttf"
+# What the shipped stylesheet calls the face, and asks for by that file name.
+FACE = "Vertext Noto Sans Mongolian"
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
+
+def _load(name, file):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_sg = _load("shaping_golden", "shaping-golden.py")
+_ps = _load("progression_scroll", "progression-scroll.py")
+_ws = _load("webkit_shot", "webkit-shot.py")
 
 # Cells are fixed so that one clipped run cannot shift every cell after it and
 # report the whole grid as different. The longest corpus run is 11 characters.
@@ -109,7 +128,7 @@ def find_chrome(given):
     return found[-1]
 
 
-def version(chrome):
+def version(browser):
     """What the browser says it is.
 
     Asked rather than inferred from the path: under ~/.cache/puppeteer the
@@ -117,9 +136,18 @@ def version(chrome):
     /tmp makes that same expression print "tmp". This line is part of the
     evidence the gate leaves behind, so it should come from the binary.
     """
-    done = subprocess.run([str(chrome), "--version"], capture_output=True,
-                          text=True)
-    return done.stdout.strip() or f"{chrome} (no --version)"
+    with tempfile.NamedTemporaryFile() as said:
+        with browser_process.opened(logged([str(browser), "--headless", "--version"],
+                                           said.name)) as process:
+            process.wait(timeout=60)
+        return said.read().decode().strip() or f"{browser} (no --version)"
+
+
+def logged(command, out, err="/dev/null"):
+    """`command`, writing what it prints to the file `out` and its errors to
+    `err`, which `browser_process.opened` would let go."""
+    return ["sh", "-c", 'out=$1 err=$2; shift 2; exec "$@" >"$out" 2>"$err"', "sh",
+            str(out), str(err), *command]
 
 
 def read_png(path):
@@ -184,17 +212,45 @@ def cell_ink(rows, channels, column, row, width, cell_w=CELL_W, cell_h=CELL_H):
     return b"".join(out)
 
 
+# Part of every page that is shot. The page is black until every face its
+# address names has loaded, so a shot taken earlier, or in another face, shows
+# nothing to judge rather than something to pass. When the faces have settled
+# it POSTs which loaded, with what `measured()` returns when the page defines
+# it. `held` is a script the server of `shoot` answers only then: the page's
+# load event waits for it, and each browser takes its shot after that event.
+# Firefox would otherwise shoot before a face had come, every time.
+COVER = """<style>#unproven { position: fixed; inset: 0; background: #000; }</style>
+<div id="unproven"></div>
+<script async src="held"></script>
+<script>""" + _ps.FACES_SETTLED + """
+(async () => {
+  // As `facesSettled`, but without `document.fonts.ready`, which in WebKit
+  // comes only after the load event this holds back.
+  const wanted = new URLSearchParams(location.search).getAll('face');
+  const proven = () => wanted.length && wanted.every(f => facesLoaded().includes(f));
+  const deadline = performance.now() + 20000;
+  while (performance.now() < deadline && !proven()) {
+    document.body.getBoundingClientRect();
+    await new Promise(r => setTimeout(r, 20));
+  }
+  const fonts = facesLoaded();
+  if (proven()) document.getElementById('unproven').remove();
+  const more = typeof measured === 'function' ? measured() : null;
+  fetch('result', { method: 'POST', body: JSON.stringify({ fonts, measured: more }) });
+})();
+</script>
+"""
+
+
 def build_page(cells, extra_css):
     stylesheet = STYLESHEET.read_text(encoding="utf-8")
-    font = (ROOT / "goldens" / "fonts" / "NotoSansMongolian-Regular.ttf").as_uri()
     body = "".join(f'<div class="cell">{html}</div>' for _, html in cells)
     return f"""<meta charset="utf-8">
 <style>
-/* The vendored face, registered under the family the real stylesheet already
-   asks for first, so the cascade below is the shipped one and not a fixture.
-   Pinning it matters for the same reason the shaping golden checksums it: a
-   different Mongolian font is a different set of glyphs. */
-@font-face {{ font-family: "Noto Sans Mongolian"; src: url("{font}"); }}
+/* The face is the stylesheet's own, which names a file beside the page: `main`
+   puts the vendored copy there. Pinning it matters for the same reason the
+   shaping golden checksums it: a different Mongolian font is a different set
+   of glyphs. */
 {stylesheet}
 html, body {{ margin: 0; padding: 0; background: #fff; }}
 body {{ display: grid; grid-template-columns: repeat({COLUMNS}, {CELL_W}px); }}
@@ -205,7 +261,7 @@ body {{ display: grid; grid-template-columns: repeat({COLUMNS}, {CELL_W}px); }}
 {extra_css}
 </style>
 {body}
-"""
+{COVER}"""
 
 
 # A horizontal line is a line, not a column: it needs a cell wide enough to hold
@@ -225,68 +281,237 @@ LEVER = ('*, .vertext-mongolian, .vertext-mongolian-inline '
 
 def build_line_page(cells, extra_css):
     stylesheet = STYLESHEET.read_text(encoding="utf-8")
-    font = (ROOT / "goldens" / "fonts" / "NotoSansMongolian-Regular.ttf").as_uri()
     body = "".join(f'<div class="line">{html}</div>' for _, html in cells)
     return f"""<meta charset="utf-8">
 <style>
-@font-face {{ font-family: "Noto Sans Mongolian"; src: url("{font}"); }}
 {stylesheet}
 html, body {{ margin: 0; padding: 0; background: #fff; }}
 .line {{ width: {LINE_W}px; height: {LINE_H}px; overflow: hidden; font-size: 28px; }}
 {extra_css}
 </style>
 {body}
-"""
+{COVER}"""
 
 
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+class NoShot(Exception):
+    """A browser gave no picture a gate can judge; the message says why."""
+
+
+class _Handler(http.server.SimpleHTTPRequestHandler):
+    """Serves a page's directory, and `held` once the page has reported."""
+
+    def __init__(self, *args, reports, reported, **kwargs):
+        self.reports, self.reported = reports, reported
+        super().__init__(*args, **kwargs)
+
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        if self.path != "/held":
+            return super().do_GET()
+        # Longer than a page waits for its faces, so a page that lacks one
+        # reports first. A page whose script never ran is shot at last too,
+        # and still covered.
+        self.reported.wait(60)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.reports.append(json.loads(body))
+        self.send_response(204)
+        self.end_headers()
+        self.reported.set()
+
 
 @contextlib.contextmanager
-def serve(directory):
+def _serve(directory):
     """Serve `directory` on a free local port for the length of a `with`, and
-    yield its base URL. A gate that asks a page what it loaded over http takes
-    its screenshot from the same server, so both loads fetch the same URLs."""
-    handler = functools.partial(_QuietHandler, directory=str(directory))
+    yield its base URL and the list its pages' reports go to."""
+    reports = []
+    handler = functools.partial(_Handler, directory=str(directory), reports=reports,
+                                reported=threading.Event())
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        yield f"http://127.0.0.1:{server.server_address[1]}"
+        yield f"http://127.0.0.1:{server.server_address[1]}", reports
     finally:
         server.shutdown()
 
 
-def shoot(chrome, page, png, width, height):
-    """Screenshot `page`, a file or a URL, at `width` x `height`."""
+def shot_command(kind, browser, profile, png, url, width, height):
+    """The command that has Chrome or Firefox write a screenshot of `url`."""
     # --disable-dev-shm-usage is not boilerplate: a container gets a 64MB
     # /dev/shm by default, and at that size this grid (1728x3360) does not fail,
     # it HANGS -- measured inside the CI image, where the same shot is 1.0s
-    # with the flag and still running at 120s without it. The gate's own 300s
+    # with the flag and still running at 120s without it. The gate's own
     # timeout then reports a timeout rather than a cause. Writing the shared
     # memory to /tmp instead costs nothing here and is what lets this run
     # anywhere but a developer's host.
-    done = subprocess.run(
-        [str(chrome), "--headless", "--disable-gpu", "--no-sandbox",
-         "--disable-dev-shm-usage",
-         "--force-device-scale-factor=1", "--hide-scrollbars",
-         f"--window-size={width},{height}", f"--screenshot={png}",
-         page if isinstance(page, str) else page.as_uri()],
-        capture_output=True, text=True, timeout=300)
+    if kind == "chrome":
+        return [str(browser), "--headless", "--disable-gpu", "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--force-device-scale-factor=1", "--hide-scrollbars",
+                f"--window-size={width},{height}", f"--screenshot={png}", url]
+    # Unlike a headless window's, a screenshot's size is taken from
+    # --window-size, and it is drawn at one pixel to a CSS pixel.
+    return [str(browser), "--headless", "--no-remote", "--profile", profile,
+            f"--window-size={width},{height}", "--screenshot", str(png), url]
+
+
+def shoot(kind, browser, page, faces, png, width, height):
+    """Screenshot `page`, a file that ends in COVER, at `width` x `height` into
+    `png`, in `browser`, of the kind `_ps.browser_command` knows it by. Returns
+    what `read_png` does and what `measured()` returned on that very load.
+    Raises NoShot when there is no picture, or one of another size, or one
+    without `faces`."""
+    png.unlink(missing_ok=True)
+    said = ""
+    profile = tempfile.mkdtemp(prefix="vertext-shot-profile-")
+    errors = pathlib.Path(f"{profile}.log")
+    try:
+        with _serve(page.parent) as (base, reports):
+            url = f"{base}/{_ps.address(page.name, faces)}"
+            if kind == "webkit":
+                png.write_bytes(_ws.shoot(browser, url, width, height))
+            else:
+                command = shot_command(kind, browser, profile, png, url, width, height)
+                with browser_process.opened(logged(command, "/dev/null", errors)) as process:
+                    process.wait(timeout=300)
+                said = errors.read_text("utf-8", "replace")[-2000:]
+    except _ws.WebKitError as error:
+        raise NoShot(f"no screenshot of {page.name}: {error}") from None
+    except subprocess.TimeoutExpired:
+        raise NoShot(f"no screenshot of {page.name} within 300s") from None
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+        errors.unlink(missing_ok=True)
     if not png.exists():
-        raise SystemExit(f"chrome produced no screenshot:\n{done.stderr[-2000:]}")
+        raise NoShot(f"no screenshot of {page.name}: {said}")
+    image = read_png(png)
+    if image[:2] != (width, height):
+        raise NoShot(f"the screenshot of {page.name} is {image[0]}x{image[1]}, not "
+                     f"{width}x{height}")
+    if not reports:
+        raise NoShot(f"{page.name} never reported its faces")
+    if missing := _ps.not_loaded(faces, reports[0]["fonts"]):
+        raise NoShot(f"{page.name}: {missing}")
+    # What the page says of its faces and what the picture shows are two
+    # things: the cover, still there when the shot came first, leaves the top
+    # row black, where every page here has white or a grey border.
+    top, channels = image[2][0], image[3]
+    if max(top[i] for i in range(len(top)) if i % channels < 3) < 64:
+        raise NoShot(f"the screenshot of {page.name} was taken before its faces loaded")
+    return image, reports[0]["measured"]
+
+
+def pair(kind, browser, work, page, css, lever, width, height):
+    """The two pictures of one page, with `css` added: as it is, and with
+    joining turned off by `lever`. `page` builds it from the CSS to add."""
+    shots = []
+    for label, extra in (("joined", ""), ("isolated", lever)):
+        path = work / f"{page.__name__}-{label}.html"
+        path.write_text(page(css + extra), encoding="utf-8")
+        png = work / f"{kind}-{path.stem}.png"
+        shots.append(shoot(kind, browser, path, [FACE], png, width, height)[0])
+    if shots[0][3] != shots[1][3]:
+        raise NoShot("the two screenshots differ in their channels")
+    return shots
+
+
+def runs_problems(kind, browser, work, cells, texts, css):
+    """What is wrong with the runs, each in a cell of the grid."""
+    def runs(extra_css):
+        return build_page(cells, extra_css)
+
+    height = (len(cells) + COLUMNS - 1) // COLUMNS * CELL_H
+    (width, _, r1, channels), (_, _, r2, _) = pair(
+        kind, browser, work, runs, css, f".vertext-mongolian {{ {JOINING_OFF} }}",
+        COLUMNS * CELL_W, height)
+    blank, blind, noisy, wordless = [], [], [], []
+    for index, (name, _) in enumerate(cells):
+        column, row = index % COLUMNS, index // COLUMNS
+        a = cell_ink(r1, channels, column, row, width)
+        b = cell_ink(r2, channels, column, row, width)
+        if a == bytes([0xFF]) * len(a):
+            blank.append(name)
+            continue
+        letters = _sg.letters(texts[name])
+        if letters == 0:
+            # Neither assertion applies, so such a run would go through
+            # this gate unexamined. It cannot come from today's corpus,
+            # whose every entry carries a letter -- but extract()'s range
+            # is the whole block and _sg.LETTERS is only the part of it
+            # that joins, so the two can part company on a re-extract.
+            # Say so rather than pass quietly.
+            wordless.append(name)
+            continue
+        if letters >= 2 and a == b:
+            blind.append(name)
+        if letters == 1 and a != b:
+            noisy.append(name)
+
+    fails = []
+    if blank:
+        fails.append(f"{len(blank)} cells rendered nothing at all: {blank[:5]}\n"
+                     f"      an empty cell compares equal to an empty cell; the gate "
+                     f"would pass for the wrong reason")
+    if blind:
+        fails.append(f"joining disabled, yet these {len(blind)} runs render "
+                     f"identically: {blind[:5]}\n"
+                     f"      the browser is not applying the joining features")
+    if noisy:
+        fails.append(f"single-letter runs changed too: {noisy[:5]}\n"
+                     f"      a rig that differs everywhere is not discriminating")
+    if wordless:
+        fails.append(f"{len(wordless)} runs carry no letter that can take a "
+                     f"positional form: {wordless[:5]}\n"
+                     f"      neither assertion applies to them, so this gate would "
+                     f"not be looking at them\n"
+                     f"      widen tools/shaping-golden.py's LETTERS, or drop the "
+                     f"entries from the corpus")
+    return fails
+
+
+def lines_problems(kind, browser, work, cells, css):
+    """What is wrong with the horizontal lines, one above the other."""
+    def lines(extra_css):
+        return build_line_page(cells, extra_css)
+
+    (width, _, r1, channels), (_, _, r2, _) = pair(
+        kind, browser, work, lines, css, LEVER, LINE_W, LINE_H * len(cells))
+    blank, blind = [], []
+    for index, (name, _) in enumerate(cells):
+        a = cell_ink(r1, channels, 0, index, width, LINE_W, LINE_H)
+        b = cell_ink(r2, channels, 0, index, width, LINE_W, LINE_H)
+        if a == bytes([0xFF]) * len(a):
+            blank.append(name)
+        elif a == b:
+            blind.append(name)
+    fails = []
+    if blank:
+        fails.append(f"{len(blank)} horizontal lines rendered nothing: {blank}")
+    if blind:
+        fails.append(f"joining disabled, yet these horizontal lines render "
+                     f"identically: {blind}\n"
+                     f"      on that path the bichig is not getting a face that "
+                     f"joins -- see #35, and check the stylesheet before the browser")
+    return fails
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--chrome")
+    _ps.add_browsers(ap)
     ap.add_argument("--binary", default=str(BINARY))
+    ap.add_argument("--css", default="", help="extra CSS, to show the gate red")
     ap.add_argument("--keep", action="store_true",
                     help="leave the generated pages and screenshots in place")
     args = ap.parse_args()
 
-    chrome = find_chrome(args.chrome)
+    browsers = _ps.browsers(args, find_chrome)
     binary = pathlib.Path(args.binary)
     if not binary.exists():
         sys.exit(f"no binary at {binary} -- cargo build --release -p vertext-cli")
@@ -304,140 +529,61 @@ def main():
             sys.exit(f"binary failed on {name}: {done.stderr.strip()}")
         cells.append((name, done.stdout))
 
-    rows_needed = (len(cells) + COLUMNS - 1) // COLUMNS
-    width, height = COLUMNS * CELL_W, rows_needed * CELL_H
+    # The other layout path (#34). Every cell above is a bare run, so every
+    # one of them is VERTICAL: until this, layer 2's claim held for half the
+    # engine. A measure whose Latin outweighs its vertical script lays out
+    # horizontally and the run stays in the line rather than becoming a
+    # slot, which is a different structure handed to the font -- and it was
+    # hiding a real defect until #35 (the face never arrived there).
+    lines = [(f"line:{name}", text)
+             for name, path, text in _sg.LINE_CASES if path == "horizontal"]
+    lines += [(f"line:{e['file']}:{e['line']}", e["text"])
+              for e in golden["corpus"].get("lines", [])
+              if e.get("path") == "horizontal"]
+    line_cells = []
+    for name, text in lines:
+        done = subprocess.run([str(binary), "--progression", "lr"],
+                              input=text, capture_output=True, text=True)
+        if done.returncode != 0:
+            sys.exit(f"binary failed on {name}: {done.stderr.strip()}")
+        if "vertext-horizontal" not in done.stdout:
+            sys.exit(f"{name} is pinned horizontal and did not lay out that "
+                     f"way; tools/delivery-golden.py owns that assertion")
+        line_cells.append((name, done.stdout))
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-browser-"))
+    shutil.copy(FONT, work / FONT.name)
+    fails = []
     try:
-        shots = {}
-        for label, extra in (("joined", ""),
-                             ("isolated", f".vertext-mongolian {{ {JOINING_OFF} }}")):
-            page = work / f"{label}.html"
-            page.write_text(build_page(cells, extra), encoding="utf-8")
-            png = work / f"{label}.png"
-            shoot(chrome, page, png, width, height)
-            shots[label] = read_png(png)
-
-        (w1, h1, r1, c1), (w2, h2, r2, c2) = shots["joined"], shots["isolated"]
-        if (w1, h1, c1) != (w2, h2, c2):
-            sys.exit(f"the two screenshots differ in shape: {w1}x{h1} vs {w2}x{h2}")
-
-        blank, blind, noisy, wordless = [], [], [], []
-        white = None
-        for index, (name, _) in enumerate(cells):
-            column, row = index % COLUMNS, index // COLUMNS
-            a = cell_ink(r1, c1, column, row, w1)
-            b = cell_ink(r2, c2, column, row, w2)
-            if white is None:
-                white = bytes([0xFF]) * len(a)
-            if a == white:
-                blank.append(name)
-                continue
-            letters = _sg.letters(texts[name])
-            if letters == 0:
-                # Neither assertion applies, so such a run would go through
-                # this gate unexamined. It cannot come from today's corpus,
-                # whose every entry carries a letter -- but extract()'s range
-                # is the whole block and _sg.LETTERS is only the part of it
-                # that joins, so the two can part company on a re-extract.
-                # Say so rather than pass quietly.
-                wordless.append(name)
-                continue
-            if letters >= 2 and a == b:
-                blind.append(name)
-            if letters == 1 and a != b:
-                noisy.append(name)
-
-        if blank:
-            print(f"FAIL: {len(blank)} cells rendered nothing at all: {blank[:5]}")
-            print("      an empty cell compares equal to an empty cell; the gate "
-                  "would pass for the wrong reason")
-            return 1
-        if blind:
-            print(f"FAIL: joining disabled, yet these {len(blind)} runs render "
-                  f"identically: {blind[:5]}")
-            print("      the browser is not applying the joining features")
-            return 1
-        if noisy:
-            print(f"FAIL: single-letter runs changed too: {noisy[:5]}")
-            print("      a rig that differs everywhere is not discriminating")
-            return 1
-        if wordless:
-            print(f"FAIL: {len(wordless)} runs carry no letter that can take a "
-                  f"positional form: {wordless[:5]}")
-            print("      neither assertion applies to them, so this gate would "
-                  "not be looking at them")
-            print("      widen tools/shaping-golden.py's LETTERS, or drop the "
-                  "entries from the corpus")
-            return 1
-
-        # The other layout path (#34). Every cell above is a bare run, so every
-        # one of them is VERTICAL: until this, layer 2's claim held for half the
-        # engine. A measure whose Latin outweighs its vertical script lays out
-        # horizontally and the run stays in the line rather than becoming a
-        # slot, which is a different structure handed to the font -- and it was
-        # hiding a real defect until #35 (the face never arrived there).
-        lines = [(f"line:{name}", text)
-                 for name, path, text in _sg.LINE_CASES if path == "horizontal"]
-        lines += [(f"line:{e['file']}:{e['line']}", e["text"])
-                  for e in golden["corpus"].get("lines", [])
-                  if e.get("path") == "horizontal"]
-        line_cells = []
-        for name, text in lines:
-            done = subprocess.run([str(binary), "--progression", "lr"],
-                                  input=text, capture_output=True, text=True)
-            if done.returncode != 0:
-                sys.exit(f"binary failed on {name}: {done.stderr.strip()}")
-            if "vertext-horizontal" not in done.stdout:
-                sys.exit(f"{name} is pinned horizontal and did not lay out that "
-                         f"way; tools/delivery-golden.py owns that assertion")
-            line_cells.append((name, done.stdout))
-
-        line_shots = {}
-        for label, extra in (("joined", ""), ("isolated", LEVER)):
-            page = work / f"lines-{label}.html"
-            page.write_text(build_line_page(line_cells, extra), encoding="utf-8")
-            png = work / f"lines-{label}.png"
-            shoot(chrome, page, png, LINE_W, LINE_H * len(line_cells))
-            line_shots[label] = read_png(png)
-
-        (lw1, lh1, lr1, lc1), (lw2, lh2, lr2, lc2) = (line_shots["joined"],
-                                                       line_shots["isolated"])
-        line_blank, line_blind = [], []
-        for index, (name, _) in enumerate(line_cells):
-            a = cell_ink(lr1, lc1, 0, index, lw1, LINE_W, LINE_H)
-            b = cell_ink(lr2, lc2, 0, index, lw2, LINE_W, LINE_H)
-            if a == bytes([0xFF]) * len(a):
-                line_blank.append(name)
-            elif a == b:
-                line_blind.append(name)
-
-        if line_blank:
-            print(f"FAIL: {len(line_blank)} horizontal lines rendered nothing: "
-                  f"{line_blank}")
-            return 1
-        if line_blind:
-            print(f"FAIL: joining disabled, yet these horizontal lines render "
-                  f"identically: {line_blind}")
-            print("      on that path the bichig is not getting a face that "
-                  "joins -- see #35, and check the stylesheet before the browser")
-            return 1
-
-        multi = sum(1 for n in names if _sg.letters(texts[n]) >= 2)
-        single = len(names) - multi
-        print(f"PASS: chrome draws joined forms. {multi} multi-letter runs all "
-              f"change when init/medi/fina are off, and all {single} "
-              f"single-letter runs do not.")
-        print(f"      and {len(line_cells)} horizontal lines change too, where "
-              f"the run stays in the line instead of becoming a slot.")
-        print(f"      {version(chrome)}, {w1}x{h1} at {FONT_PX}px, "
-              f"font {golden['font']['sha256'][:12]}")
-        return 0
+        for kind, browser in browsers:
+            for check in (lambda: runs_problems(kind, browser, work, cells, texts, args.css),
+                          lambda: lines_problems(kind, browser, work, line_cells, args.css)):
+                try:
+                    fails += [f"{_ps.NAMES[kind]}: {f}" for f in check()]
+                except NoShot as problem:
+                    fails.append(f"{_ps.NAMES[kind]}: {problem}")
     finally:
         if args.keep:
             print(f"      pages and screenshots left in {work}")
         else:
             shutil.rmtree(work, ignore_errors=True)
+    for fail in fails:
+        print(f"FAIL: {fail}")
+    if fails:
+        return 1
+
+    multi = sum(1 for n in names if _sg.letters(texts[n]) >= 2)
+    single = len(names) - multi
+    print(f"PASS in {_ps.named(browsers)}: the browser draws joined forms. {multi} "
+          f"multi-letter runs all change when init/medi/fina are off, and all {single} "
+          f"single-letter runs do not.")
+    print(f"      and {len(line_cells)} horizontal lines change too, where "
+          f"the run stays in the line instead of becoming a slot.")
+    rows = (len(cells) + COLUMNS - 1) // COLUMNS
+    for kind, browser in browsers:
+        print(f"      {_ps.NAMES[kind]}: {version(browser)}, {COLUMNS * CELL_W}x"
+              f"{rows * CELL_H} at {FONT_PX}px, font {golden['font']['sha256'][:12]}")
+    return 0
 
 
 if __name__ == "__main__":
