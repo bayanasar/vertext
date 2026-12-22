@@ -38,6 +38,10 @@ import tempfile
 import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 
 
@@ -125,18 +129,16 @@ def measure(chrome, site, page, size):
         ("127.0.0.1", 0), functools.partial(Handler, directory=str(site)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile = tempfile.mkdtemp(prefix="vertext-theme-geometry-")
-    process = subprocess.Popen(
-        [str(chrome), "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-         "--hide-scrollbars", f"--window-size={size[0]},{size[1]}", f"--user-data-dir={profile}",
-         f"http://127.0.0.1:{server.server_address[1]}/{page}"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    command = [
+        str(chrome), "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+        "--hide-scrollbars", f"--window-size={size[0]},{size[1]}", f"--user-data-dir={profile}",
+        f"http://127.0.0.1:{server.server_address[1]}/{page}"]
     try:
-        return reports.get(timeout=120)
+        with browser_process.opened(command):
+            return reports.get(timeout=120)
     except queue.Empty:
         return None
     finally:
-        process.kill()
-        process.wait()
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
 

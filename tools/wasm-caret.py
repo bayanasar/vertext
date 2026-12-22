@@ -39,7 +39,6 @@ import json
 import pathlib
 import queue
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -51,6 +50,7 @@ FONT = ROOT / "goldens" / "fonts" / "NotoSansMongolian-Regular.ttf"
 # The version declarations (tools/versions.py), and the release archive's
 # builder for the module's name.
 sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
 import versions  # noqa: E402
 _spec = importlib.util.spec_from_file_location("wasm_archive", ROOT / "tools" / "wasm-archive.py")
 archive = importlib.util.module_from_spec(_spec)
@@ -176,17 +176,14 @@ def run_page(chrome, work, query):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/caret.html{query}"
     profile = tempfile.mkdtemp(prefix="vertext-caret-profile-")
-    browser = subprocess.Popen(
-        [str(chrome), "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
-         "--window-size=1280,900", f"--user-data-dir={profile}", url],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    command = [str(chrome), "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+               "--window-size=1280,900", f"--user-data-dir={profile}", url]
     try:
-        return reports.get(timeout=120)
+        with browser_process.opened(command):
+            return reports.get(timeout=120)
     except queue.Empty:
         return None
     finally:
-        browser.kill()
-        browser.wait()
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
 

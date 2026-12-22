@@ -41,6 +41,10 @@ import tempfile
 import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 SHIM = ROOT / "tools" / "quarto-shim.lua"
 STYLESHEET = ROOT / "extensions" / "vertext" / "vertext.css"
@@ -146,17 +150,14 @@ def measure(browser, work, name, window=WINDOW, kind="chrome"):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile = tempfile.mkdtemp(prefix="vertext-progression-profile-")
-    process = subprocess.Popen(
-        browser_command(kind, browser, profile, window,
-                        f"http://127.0.0.1:{server.server_address[1]}/{name}"),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    command = browser_command(kind, browser, profile, window,
+                              f"http://127.0.0.1:{server.server_address[1]}/{name}")
     try:
-        return reports.get(timeout=120)
+        with browser_process.opened(command):
+            return reports.get(timeout=120)
     except queue.Empty:
         return None
     finally:
-        process.kill()
-        process.wait()
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
 

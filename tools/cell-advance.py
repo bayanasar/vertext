@@ -52,6 +52,10 @@ import tempfile
 import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 STYLESHEET = ROOT / "extensions" / "vertext" / "vertext.css"
 
@@ -170,15 +174,12 @@ def measure(kind, browser, work, name):
                    f"--window-size={size}", f"--user-data-dir={profile}", url]
     else:
         command = _pg._ps.browser_command(kind, browser, profile, WINDOW, url)
-    process = subprocess.Popen(command, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL)
     try:
-        return reports.get(timeout=120)
+        with browser_process.opened(command):
+            return reports.get(timeout=120)
     except queue.Empty:
         return None
     finally:
-        process.kill()
-        process.wait()
         server.shutdown()
         shutil.rmtree(profile, ignore_errors=True)
 
