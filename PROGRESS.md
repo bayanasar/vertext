@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-22
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167); M35 measures the page's geometry and a mark's cell in WebKit too (#170); M36 mends what WebKit showed: marks after a box stay on its line (#173, #179) and a justified bichig line ends at the column's end (#174); the Dart binding builds for Android as well as Linux, and has been run on an Android emulator (#171)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167); M35 measures the page's geometry and a mark's cell in WebKit too (#170); M36 mends what WebKit showed: marks after a box stay on its line (#173, #179) and a justified bichig line ends at the column's end (#174); the Dart binding builds for Android as well as Linux, and has been run on an Android emulator (#171); M37 runs all eight browser gates in Chrome, Firefox and WebKit (#180, #181) and gives the theme's columns their whole measure beside a scroll bar (#185)
 <!-- /progress -->
 
 ## What this is
@@ -1801,6 +1801,33 @@ nothing in the core may foreclose it.
   and 2px wider than the column; a box that takes no room is now left out
   (#175).
 
+- **All eight browser gates run in Chrome, Firefox and WebKit** (#180, #181):
+  Chrome 152, Firefox ESR 153 and Playwright WebKit 2405 (WebKit 27.2) on
+  Linux. `progression-scroll`, `theme-geometry`, `wasm-caret`,
+  `browser-golden`, `punctuation-ink` and `script-centres` had run in Chrome
+  alone. The first three read what the page reports. The other three read a
+  screenshot, which WebKit takes over its inspector pipe
+  (`tools/webkit-shot.py`, the standard library alone), as it has no flag for
+  one. A page that reports nothing, a shot that is missing or of the wrong
+  size, and a face that never loads are red.
+  - Firefox takes its shot at the load event, 9 times of 9 before the faces
+    were in, so the page holds that event back until each face it names has
+    loaded.
+  - Shown red in all three: a document that always runs `vertical-rl`, a
+    caret that always finds slot 0, the theme before its TOC was pinned,
+    joined forms turned off, marks set sideways and the stem shift taken out.
+  - `script-centres` finds the Mongolian stem by colour, and its tolerance is
+    100 of 255 in Firefox and WebKit where Chrome keeps 90: they draw one
+    column of the stem's edge lighter, and without it the stem read .06 of a
+    cell off. What it allows of a centre, .05 of a cell, is the same in all.
+  - Every browser a tool opens now goes through `tools/browser_process.py`.
+  - A scroll bar no longer costs the theme's columns a character (#185): in a
+    window with room for the whole measure it takes its height from the gap
+    above the TOC. Before, a column had 33 of its 34 characters in Firefox
+    (12px bar) and in Chrome with a visible bar (15px); the gates had not seen
+    it, as their Chrome hides its bars. In a window up to about 20px too low
+    for that, a column beside a bar still has 33.
+
 - **In WebKit the marks after a box stay on its line, and a justified bichig
   line ends at the column's end** (#173, #174, #179). Measured in Playwright
   WebKit 2405 (WebKit 27.2) on Linux.
@@ -1846,10 +1873,7 @@ nothing in the core may foreclose it.
   the old wait fails 3 runs of 3 and the new one none; a face that never
   loads is still red. `cell-advance`, never
   shown red in WebKit before, is: with 2px of letter spacing on the marks
-  it reports 306 problems there, and as many in Chrome. `browser-golden`
-  (whose `shoot` two more gates use) and `measure-column-budget` still start
-  Chrome on their own; that Chrome ends by itself when its shot is taken
-  (#181).
+  it reports 306 problems there, and as many in Chrome.
 
 - **The Dart binding builds for the platform the host asks for, and CI
   holds it to three Android ABIs** (#171). The build hook refused every
@@ -2013,21 +2037,20 @@ nothing in the core may foreclose it.
   doubled space: WebKit hangs only the second, so it ends 10.4px and 12.3px
   short in the two cases that have one (#183, a known red). Safari on macOS and iOS was not run.
 
-- **WebKit runs two gates of eight, and Safari none** (#170). Playwright
-  WebKit 2405 (WebKit 27.2) on Linux runs `page-geometry` and
-  `cell-advance`. It has not run:
-  - `browser-golden` (Mongolian shaping in the browser): WebKit not run;
-  - `progression-scroll` (a document opens at its first column): WebKit not run;
-  - `punctuation-ink` (where a mark's ink sits): WebKit not run;
-  - `script-centres` (mixed scripts on the Mongolian centre line): WebKit not run;
-  - `theme-geometry` (the theme's TOC under the text): WebKit not run;
-  - `wasm-caret` (the caret between source and strip): WebKit not run.
+- **Safari runs no gate.** All eight browser gates run in Playwright WebKit
+  2405 (WebKit 27.2) on Linux, which is WebKit's layout engine and not Safari:
+  its font back end, shaping and system faces differ, so what an iPhone draws
+  is still unmeasured. A gate on macOS needs a macOS runner (#177).
 
-  Known red in WebKit: a justified bichig line that ends in a doubled space
-  ends 10px to 12px short (#183). It does not overlap text, put a character
-  outside its column or misorder columns.
-  Linux WebKit is not Safari: its font back end, shaping and system faces
-  differ, so what an iPhone draws is still unmeasured.
+- **Two known reds in WebKit on Linux.** Neither overlaps text or misorders
+  columns.
+  - A justified bichig line that ends in a doubled space ends 10px to 12px
+    short (#183).
+  - An upright character is drawn .12em too far down its column and .06em to
+    the right, on a page without vertext too: WebKit there places it by its
+    horizontal origin (#187). A mark moves with the character beside it. Han
+    then stands .10 of a cell off the Mongolian stem at a 24px cell, .03 at
+    48px. CSS that moved it back would move it in Chrome and Firefox.
 
 ## Decisions
 
