@@ -28,9 +28,15 @@ the stylesheet that first kept the bar out of the text: it made every column on
 the page as long as the page's, whatever box it stood in or budget it was
 given.
 
-One more, shown red in all three browsers with the stylesheet from before its
-rule. A page with no heading has no TOC, and no strip may stand on it:
-the empty one drew its border across the text (#188).
+Three more, each shown red in all three browsers with the stylesheet from
+before its rule. A page with no heading has no TOC, and no strip may stand on it:
+the empty one drew its border across the text (#188). A table with a cell longer
+than a column must wrap the cell inside the table's box, in a window with room to
+spare: it was given the window's height, and in Chrome ran 503px past the box (#192). And a
+book's chapter with a box deeper than a low window's region must not let the page
+be scrolled down after it, which the next check reads (#192). On the table's page
+a long listing must also end where a column does: the first rule for such a box
+took the listing's own limit away.
 
 Each page must also have been opened in the window it was asked for, and have
 nothing under the region's end: the page scrolls along its columns only.
@@ -126,12 +132,26 @@ PAGES = {
         "_quarto.yml": "project:\n  type: default\nlang: zh-Hant\n",
         "page.qmd": f"---\ntitle: \"沒有目錄\"\n{FORMAT}---\n\n{PARA}\n\n{PARA}\n",
     },
+    "table": {
+        "_quarto.yml": "project:\n  type: default\nlang: zh-Hant\n",
+        "page.qmd": (f"---\ntitle: \"長表格\"\n{FORMAT}---\n\n{SECTIONS}"
+                     f"| 名目 |\n|---|\n| {PARA * 2} |\n| 短 |\n\n"
+                     "```python\n" + "".join(f"line_{n} = {n}\n" for n in range(120)) + "```\n"),
+    },
+    "low": {
+        "_quarto.yml": ("project:\n  type: book\nlang: zh-Hant\nbook:\n  title: \"試驗書\"\n"
+                        f"  chapters:\n    - index.qmd\n    - chapter.qmd\n{FORMAT}"),
+        "index.qmd": f"# 前言\n\n{PARA}\n",
+        "chapter.qmd": (f"# 矮視窗\n\n{SECTIONS}"
+                        f"::: {{.deep style=\"height: 500px\"}}\n{PARA}\n:::\n"),
+    },
 }
 OPENED = {"page": "page.html", "book": "_book/chapter.html", "boxes": "page.html",
-          "budget": "page.html", "fence": "page.html", "bare": "page.html"}
+          "budget": "page.html", "fence": "page.html", "bare": "page.html",
+          "table": "page.html", "low": "_book/chapter.html"}
 # The other pages stand in the window whose text scrolls.
-WINDOWS = {"page": SIZES, "book": SIZES, "fence": SIZES[:1],
-           "bare": [SIZES[0], SIZES[2]]}
+WINDOWS = {"page": SIZES, "book": SIZES, "fence": SIZES[:1], "low": SIZES[:1],
+           "bare": [SIZES[0], SIZES[2]], "table": [SIZES[2]]}
 CASES = [(name, size) for name in PAGES for size in WINDOWS.get(name, [SCROLLED])]
 
 KNOWN_RED = {}
@@ -155,15 +175,23 @@ window.addEventListener('load', () => document.fonts.ready.then(() => setTimeout
   // The longest column of each strip that stands in the page's flow and has a
   // whole paragraph in it: all of them have the same room.
   const flow = [...document.querySelectorAll('main > .vertext')].map(v => [...v.querySelectorAll(
-    '.vertext-column')].filter(c => c.textContent.trim().length > 60)
+    '.vertext-column')].filter(c => c.textContent.trim().length > 60 && !c.closest('td, th'))
     .map(c => parseFloat(getComputedStyle(c).height))).filter(h => h.length)
     .map(h => Math.max(...h));
+  // How far each table runs past the end of the box it scrolls in.
+  const tables = [...document.querySelectorAll('main .vertext-table')].map(t => {
+    const box = t.closest('.vertext-hstack') || t;
+    return box.scrollHeight - box.clientHeight;
+  });
+  const raws = [...document.querySelectorAll('main .vertext-raw')].map(r => r.offsetHeight);
   fetch('/result', { method: 'POST', body: JSON.stringify({
     window: innerHeight,
     asked: [outerWidth, outerHeight],
     columns: columns.length,
     boxes,
     flow,
+    tables,
+    raws,
     bar: region.offsetHeight - region.clientHeight,
     under: region.scrollHeight - region.clientHeight,
     textEnd: Math.max(...columns.map(c => c.getBoundingClientRect().bottom)),
@@ -228,6 +256,16 @@ def problems(where, kind, name, size, m):
             fails.append(f"{where}: the boxes with columns are not the two it has: {m['boxes']}")
         fails += [f"{where}: a column runs {b['past']:.0f}px past the strip of the box "
                   f"\"{b['name']}\"" for b in m["boxes"] if b["columns"] and b["past"] > 0.5]
+    if name == "low" and [b["name"] for b in m["boxes"] if b["columns"]] != ["deep"]:
+        fails.append(f"{where}: the box with columns is not the one it has: {m['boxes']}")
+    if name == "table":
+        if len(m["tables"]) != 1:
+            fails.append(f"{where}: {len(m['tables'])} tables on a page of one")
+        fails += [f"{where}: the table runs {past}px past the box it stands in"
+                  for past in m["tables"] if past > 1]
+        if len(m["raws"]) != 1 or not CELL * CHARS // 2 < m["raws"][0] <= CELL * CHARS + 1:
+            fails.append(f"{where}: the long listing is {m['raws']}px deep, not one of up to a "
+                         f"column's {CELL * CHARS}px")
     # With no strip, the text has to end inside the window.
     top, bottom = m["strip"] or [m["window"]] * 2
     gap = top - m["textEnd"]

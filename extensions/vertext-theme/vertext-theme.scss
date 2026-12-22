@@ -984,9 +984,17 @@ body {
      layout (both strips present). A page with fewer strips is then capped a
      little sooner than it strictly needs, which costs a long cell an earlier
      wrap and nothing else -- much better than five branches that can drift
-     apart, which is how the region insets went wrong in the first place. */
+     apart, which is how the region insets went wrong in the first place.
+
+     And no cell is longer than `vertext-column-chars:`, less one character for
+     the cell's own padding and border: the box a table scrolls in is as deep as a
+     column, and a tall window gave a cell the window's height, 503px more than
+     that (#192). This bounds one cell. A row of several long cells is still
+     longer than the box, and scrolls in it, as does a long cell where the page
+     declares a shorter budget in pixels or the table stands in a box. */
   --vertext-cell-cap:
-    calc(100vh - var(--vertext-nav-depth) - #{$vertext-toc-size} - #{$vertext-column-gap});
+    min(calc(100vh - var(--vertext-nav-depth) - #{$vertext-toc-size} - #{$vertext-column-gap}),
+        calc((var(--vertext-column-chars, 34) - 1) * var(--vertext-cell, 18px)));
 }
 /* A scroll bar under the text comes out of the gap, not out of the text
    (#185). `100%` above is what the bar leaves of the region, and a region as
@@ -1017,6 +1025,16 @@ body main:not(:has(> .vertext-page)) > .vertext {
   height: calc(max(100%, var(--vertext-text-depth)
                          + 10000 * min(0px, var(--vertext-text-room) - var(--vertext-text-depth)))
                - 1rem);
+}
+/* A box the author made deeper than the region is as deep as the region, and
+   its columns wrap there. Past it, `main` could be scrolled down by the
+   difference, by a link or a search, and not back by the wheel, as it shows no
+   bar for that (#192). `:where()` gives the rule no weight, so any other limit
+   wins: a listing's and a figure's (`.vertext-raw`), which end where a column
+   does, and one the author wrote. A box inside another box, and a deep box's own
+   margins, can still reach past the region. */
+:where(main.content > div:not(.vertext), main.content section > div:not(.vertext)) {
+  max-height: 100%;
 }
 /* The glass overlay belongs to the slide-in behaviour, which no longer
    happens: the sidebar is pinned. Left visible it covers the page. */
