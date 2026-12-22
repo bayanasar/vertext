@@ -2041,6 +2041,10 @@ nothing in the core may foreclose it.
   2405 (WebKit 27.2) on Linux, which is WebKit's layout engine and not Safari:
   its font back end, shaping and system faces differ, so what an iPhone draws
   is still unmeasured. A gate on macOS needs a macOS runner (#177).
+  One rule of the stylesheet is for WebKit alone, so for Safari too, and has
+  been seen in the Linux build only: the zero-width space that ends a group
+  of marks (`.vertext-nobreak::after`). A page's letter spacing does not
+  widen it there: 0px at 2px of spacing.
 
 - **Two known reds in WebKit on Linux.** Neither overlaps text or misorders
   columns.
