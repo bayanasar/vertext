@@ -630,8 +630,8 @@ fn render_table(html: &mut String, text: &str, progression: Progression) {
             for (index, column) in layout.columns.iter().enumerate() {
                 html.push_str("<div class=\"vertext-column vertext-column-cell\">");
                 ranges.resume(html);
-                // A cell never wraps, so there is no line edge to keep.
-                render_slots(html, &column.slots, false, &mut ranges,
+                // A cell longer than a column wraps, so it has line edges.
+                render_slots(html, &column.slots, true, &mut ranges,
                              &|i| slot_bytes(&map, index, i));
                 ranges.suspend(html, next_text(&layout, &map, index));
                 html.push_str("</div>");
@@ -697,7 +697,8 @@ fn is_curly_quote(text: &str) -> bool {
 /// A Latin word, a number and a Mongolian run are each one box on the page,
 /// and a line may break on either side of a box wherever it falls: the
 /// browser's line-start and line-end rules (CLReq 6.1.1) look at the
-/// characters beside a mark, and a box is not one. So in prose (`keep_edges`)
+/// characters beside a mark, and a box is not one. So in prose and in a
+/// table's cell (`keep_edges`)
 /// a box goes into one `vertext-nobreak` span with the opening mark right
 /// before it and the marks right after it that may not begin a line, and that
 /// span does not wrap (`keep_together` says how many it takes). Connector
@@ -1618,10 +1619,8 @@ mod tests {
         // a line; the other small forms need no help there.
         assert_eq!(groups("永﹑永"), ["永﹑"]);
         assert!(groups("永﹐永«永»永‼永").is_empty());
-        // A table cell is not prose, and keeps nothing together.
-        let table = render_document("\u{E008}名\u{E009}sayin，\u{E001}", RenderOptions::default());
-        assert!(table.contains(&slot("latin", "sayin")), "{table}");
-        assert!(!table.contains("vertext-nobreak"), "{table}");
+        // A table cell as well: a long one wraps.
+        assert_eq!(groups("\u{E008}名\u{E009}永sayin，永\u{E001}"), ["sayin，"]);
     }
 
     #[test]

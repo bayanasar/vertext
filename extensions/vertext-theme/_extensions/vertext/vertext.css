@@ -97,7 +97,7 @@
   line-height: 0;
 }
 .vertext[data-column-advance="right"] .vertext-column { writing-mode: vertical-lr; }
-/* A cell holds one short run and must never wrap. Under `vertical-rl` the
+/* A cell mostly holds one short run, which must not wrap. Under `vertical-rl` the
    height IS the line length, so `auto` lets the table's row height clamp it
    and a three-character heading breaks into three one-character columns —
    which then advance right-to-left and read 文古蒙. `max-content` gives the

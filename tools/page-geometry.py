@@ -501,13 +501,14 @@ def quarto_page(quarto, work, name, text, meta, body_faces, stylesheet=None):
     return f"quarto/{name}.html"
 
 
-def built_for(cells):
+def built_for(cells, table=False):
     """The paragraphs below put a mark exactly where a line ends, which holds
     only if the column is as many cells long as the text was built for. A
     column of another length moves the mark off the break, and the check then
-    passes without having asked anything."""
+    passes without having asked anything. With `table` only the first column
+    is a paragraph; a cell is as long as its text, up to a column's length."""
     def check(m, where):
-        heights = set(m["heights"])
+        heights = set(m["heights"][:1] if table else m["heights"])
         if heights != {cells * m["cell"]}:
             return [f"{where}: built for {cells}-cell columns, but the columns are "
                     f"{sorted(heights)}px of a {m['cell']}px cell"]
@@ -766,7 +767,28 @@ def lines_of(column, cell):
     return lines
 
 
-def no_mark_beside_a_box_breaks(m, where):
+# The same in a table's cells, where a long one wraps at the column's end: some
+# of the probes, and two that the browser breaks beside Han.
+CELL_PROBES = [(probe, k) for probe in ("sayin，", "50%。", "ᠮᠣᠩᠭᠣᠯ》", "（sayin）", "«sayin»",
+                                        "（1990～）", "好～", "好·")
+               for k in range(1, 9)]
+
+
+def beside_boxes_in_cells(n):
+    return "永" * (2 * n) + "\n\n| 名 |\n|---|\n" + "\n".join(f"| {'永' * (n - k)}{probe}永永永 |"
+                                         for probe, k in CELL_PROBES)
+
+
+def no_mark_in_a_cell_breaks(m, where):
+    """The rules hold in a cell as in a paragraph. The first two columns are a
+    paragraph, for its length, and the table's heading."""
+    cells = dict(m, slots=m["slots"][2:], copied=m["copied"][2:])
+    fails = no_mark_beside_a_box_breaks(cells, where, CELL_PROBES)
+    m["gap"] = cells.get("gap", "")
+    return fails
+
+
+def no_mark_beside_a_box_breaks(m, where, probes=BOX_PROBES):
     """CLReq 6.1.1 beside a Latin word, a number and a Mongolian run: no
     mark that may not begin a line begins one and no opening mark ends one.
     And the text a reader copies from each column is the paragraph as
@@ -778,10 +800,10 @@ def no_mark_beside_a_box_breaks(m, where):
     fails = []
     cell = m["cell"]
     n = round(m["heights"][0] / cell) if m["heights"] else 0
-    if len(m["slots"]) != len(BOX_PROBES):
-        return [f"{where}: {len(m['slots'])} columns for {len(BOX_PROBES)} probes"]
+    if len(m["slots"]) != len(probes):
+        return [f"{where}: {len(m['slots'])} columns for {len(probes)} probes"]
     reached = set()
-    for (probe, k), column, copied in zip(BOX_PROBES, m["slots"], m["copied"]):
+    for (probe, k), column, copied in zip(probes, m["slots"], m["copied"]):
         at = f"{where}: `{probe}` {k} cell(s) from the end"
         lines = lines_of(column, cell)
         # The probe's slots follow the n - k Han before it and precede the
@@ -799,10 +821,10 @@ def no_mark_beside_a_box_breaks(m, where):
         if copied != written:
             fails.append(f"{at}: copying the column gives {copied!r}")
     fails += [f"{where}: `{probe}` never reached a line edge"
-              for probe in dict.fromkeys(probe for probe, _ in BOX_PROBES)
+              for probe in dict.fromkeys(probe for probe, _ in probes)
               if probe not in reached]
     if not fails:
-        m["gap"] = (m.get("gap", "") + f"{len(BOX_PROBES)} probes beside a box hold, "
+        m["gap"] = (m.get("gap", "") + f"{len(probes)} probes beside a box hold, "
                     f"each reaching a line edge, and copy as written").strip()
     return fails
 
@@ -1613,6 +1635,9 @@ CASES = [
     ("line-end", line_end, {}, (900, 700), ["Noto Sans SC"], [no_mark_ends_a_line]),
     ("beside-a-box", beside_boxes, {}, (900, 700),
      ["Noto Sans SC", "Vertext Noto Sans Mongolian"], [no_mark_beside_a_box_breaks]),
+    ("beside-a-box-in-cells", beside_boxes_in_cells, {}, (900, 700),
+     ["Noto Sans SC", "Vertext Noto Sans Mongolian"], [no_mark_in_a_cell_breaks],
+     {"table": True}),
     ("runs", runs, {}, (900, 700), ["Noto Sans SC"], [no_run_overruns]),
     ("closing-runs", closing_runs, {}, (900, 700), ["Noto Sans SC"],
      [closing_runs_hold_no_further]),
@@ -1740,7 +1765,7 @@ def main():
                 unmeasured.append(f"{name}: the probe page reported no column")
                 continue
             cells = measured[key]
-            text, checks = text(cells), [built_for(cells), *checks]
+            text, checks = text(cells), [built_for(cells, options.get("table")), *checks]
         if not options.get("quarto"):
             m = _ps.measure(browser, work, address(
                 page(args.pandoc, work, case, text, meta, body, stylesheet), families),
