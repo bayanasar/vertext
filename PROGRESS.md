@@ -3,7 +3,7 @@
 <!-- progress -->
 updated: 2026-12-22
 owner: maintainer
-stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167); M35 measures the page's geometry and a mark's cell in WebKit too (#170); M36 mends what WebKit showed: marks after a box stay on its line (#173, #179) and a justified bichig line ends at the column's end (#174); the Dart binding builds for Android as well as Linux, and has been run on an Android emulator (#171); M37 runs all eight browser gates in Chrome, Firefox and WebKit (#180, #181) and gives the theme's columns their whole measure beside a scroll bar (#185)
+stage: 0.5.0 released: tagged, on crates.io (#137) and on GitHub (#140); main is 0.6.0-dev, with M26 (the wasm archive builds the same on any machine, #131) and M27 (each paragraph takes its own way, #119); M28 measures the page's geometry in Firefox too (#145, #146); M29 puts M24's boxes and images in that gate (#148); M30 bounds the marks held to a slot (#150) and runs the demo's script (#151); M31 renders the extension with a pinned Quarto in CI (#155) and measures a callout and a tabset as Quarto builds them (#156, #157); M32 draws callouts along the vertical reading: spaced apart (#162), their columns inside them (#163), the accent bar at the start of the lines (#159), every kind measured in both modes and progressions (#160); M33 sets a table's cells in the table's own writing mode, so Firefox no longer stretches them (#164); M34 keeps links, emphases and spans in vertical columns (#167); M35 measures the page's geometry and a mark's cell in WebKit too (#170); M36 mends what WebKit showed: marks after a box stay on its line (#173, #179) and a justified bichig line ends at the column's end (#174); the Dart binding builds for Android as well as Linux, and has been run on an Android emulator (#171); M37 runs all eight browser gates in Chrome, Firefox and WebKit (#180, #181) and gives the theme's columns their whole measure beside a scroll bar (#185); M38 mends five small defects found in review: rarer marks at a line's edge (#189), marks in a long table cell (#193), the theme's empty TOC strip (#188), its long table cells and deep boxes (#192), and what a gate leaves in the temporary directory (#190)
 <!-- /progress -->
 
 ## What this is
@@ -1801,6 +1801,31 @@ nothing in the core may foreclose it.
   and 2px wider than the column; a box that takes no room is now left out
   (#175).
 
+- **Five small defects found in review** (#188, #189, #190, #192, #193).
+  - Guillemets, `‼ ⁇ ⁈ ⁉`, `⦅⦆` and the small forms were not in the
+    renderer's tables of marks that may not begin or end a line, so beside a
+    Latin word, a number or a Mongolian run they could; `﹑` could begin a
+    line after Han as well. `page-geometry` places each at a line's edge:
+    before, 37 of the marks so placed were on the wrong side of a line's end in
+    Chrome and in Firefox and 32 in WebKit, none after.
+  - A table's cell was taken never to wrap, so no line edge was kept in it
+    (#193). A long one wraps at a column's length, and there a mark could
+    begin or end a line as above. `page-geometry` has 64 probes in
+    cells, red before in all three browsers.
+  - In vertext-theme a page with no heading showed an empty TOC strip, whose
+    border crossed the text; a table's long cell took the window's height, not
+    the column's, and ran 503px past the box it scrolls in; and a box deeper
+    than a low window's region let the page be scrolled down and not back by
+    the wheel. `theme-geometry` has a page for each, red before in all three
+    browsers. A row of several long cells is still longer than a column, and
+    scrolls in the table's box; a deep box inside another one, or with margins
+    of its own, can still push the page down.
+  - A gate stopped by a signal left its directory in the temporary directory,
+    and Chrome left one for every page even when a gate passed. The gates
+    and `measure-column-budget` now take theirs from
+    `browser_process.workspace`, a browser gets a temporary directory of its
+    own, and both are removed however the gate ends, but for SIGKILL, which
+    leaves the gate's directory and the browser's profile.
 - **All eight browser gates run in Chrome, Firefox and WebKit** (#180, #181):
   Chrome 152, Firefox ESR 153 and Playwright WebKit 2405 (WebKit 27.2) on
   Linux. `progression-scroll`, `theme-geometry`, `wasm-caret`,
