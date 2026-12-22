@@ -1002,8 +1002,10 @@ body {
    past the strip of a padded card and far past a box of a fixed height; and it
    overrode a shorter budget the page declared. A strip in a box, which is any
    Div the author gave a class, is not a child of `main` and is as deep as its
-   box. In page mode `main` is not what scrolls, and has no bar. */
-body main > .vertext:not(.vertext-page) {
+   box. In page mode `main` is not what scrolls, and has no bar, so a page in
+   that mode is left out whole: a `.vertext` fence on it has no padding to give
+   up either. */
+body main:not(:has(> .vertext-page)) > .vertext {
   padding-bottom: 0;
   height: calc(max(100%, var(--vertext-text-depth)
                          + 10000 * min(0px, var(--vertext-text-room) - var(--vertext-text-depth)))

@@ -489,7 +489,7 @@ fi
 # strip in the page's flow as deep as the text needs, from the room there is,
 # and leaves a strip in a box alone. `tools/theme-geometry.py` measures it in a
 # browser whose bar takes room.
-if grep -rho 'body main>.vertext:not(.vertext-page){[^}]*}' "$theme/_site/site_libs/"*/*.css 2>/dev/null \
+if grep -rho 'body main:not(:has(>.vertext-page))>.vertext{[^}]*}' "$theme/_site/site_libs/"*/*.css 2>/dev/null \
      | grep 'height:calc(max(100%' | grep -q 'var(--vertext-text-room)'; then
   printf 'ok   a scroll bar comes out of the gap, not out of the text\n'
 else

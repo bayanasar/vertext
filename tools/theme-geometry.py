@@ -110,11 +110,18 @@ PAGES = {
         "own.css": f"body {{ --vertext-column-theme-height: {BUDGET}px; }}\n",
         "page.qmd": f"---\ntitle: \"預算\"\n{FORMAT}    css: own.css\n---\n\n{SECTIONS}",
     },
+    # Page mode, with a strip the author fenced, in a window too low.
+    "fence": {
+        "_quarto.yml": "project:\n  type: default\nlang: zh-Hant\n",
+        "page.qmd": (f"---\ntitle: \"頁面模式\"\nvertext-page: true\n{FORMAT}---\n\n{SECTIONS}"
+                     f"::: {{.vertext}}\n{PARA}\n:::\n\n{PARA}\n"),
+    },
 }
 OPENED = {"page": "page.html", "book": "_book/chapter.html", "boxes": "page.html",
-          "budget": "page.html"}
+          "budget": "page.html", "fence": "page.html"}
 CASES = [(name, size) for name in PAGES
-         for size in (SIZES if name in ("page", "book") else [SCROLLED])]
+         for size in (SIZES if name in ("page", "book") else
+                      SIZES[:1] if name == "fence" else [SCROLLED])]
 
 KNOWN_RED = {}
 
@@ -134,11 +141,18 @@ window.addEventListener('load', () => document.fonts.ready.then(() => setTimeout
       return { name: v.parentElement.className, columns: inside.length,
                past: Math.max(...inside.map(c => c.getBoundingClientRect().bottom)) - end };
     });
+  // The longest column of each strip that stands in the page's flow and has a
+  // whole paragraph in it: all of them have the same room.
+  const flow = [...document.querySelectorAll('main > .vertext')].map(v => [...v.querySelectorAll(
+    '.vertext-column')].filter(c => c.textContent.trim().length > 60)
+    .map(c => parseFloat(getComputedStyle(c).height))).filter(h => h.length)
+    .map(h => Math.max(...h));
   fetch('/result', { method: 'POST', body: JSON.stringify({
     window: innerHeight,
     asked: [outerWidth, outerHeight],
     columns: columns.length,
     boxes,
+    flow,
     bar: region.offsetHeight - region.clientHeight,
     under: region.scrollHeight - region.clientHeight,
     textEnd: Math.max(...columns.map(c => c.getBoundingClientRect().bottom)),
@@ -181,6 +195,16 @@ def problems(where, kind, name, size, m):
     if kind == "firefox" and size == SCROLLED and not m["bar"]:
         fails.append(f"{where}: no scroll bar takes room, so nothing here tests what one does "
                      f"to the measure")
+    if not m["flow"]:
+        return [f"{where}: no strip with a paragraph stands in the page's flow"]
+    if max(m["flow"]) - min(m["flow"]) > 0.5:
+        fails.append(f"{where}: the strips of the page's flow have columns of "
+                     f"{min(m['flow']):.0f}px to {max(m['flow']):.0f}px, though all have "
+                     f"the same room")
+    if name == "fence":
+        if len(m["flow"]) < 2:
+            fails.append(f"{where}: one strip in the flow, so nothing compares the fenced one")
+        return fails
     want = CHARS * CELL
     if name == "budget":
         want = BUDGET // CELL * CELL
@@ -193,7 +217,7 @@ def problems(where, kind, name, size, m):
     gap = top - m["textEnd"]
     room = CLEARANCE + m["bar"]
     # The "budget" page's text ends where it says, however deep the region is.
-    if name != "budget" and not 0 <= gap <= room:
+    if gap < 0 or gap > room and name != "budget":
         fails.append(f"{where}: the TOC strip begins {gap:.0f}px under the text's end, "
                      f"want 0 to {room}px (text ends at {m['textEnd']:.0f}px, "
                      f"the window at {m['window']}px)")
@@ -239,7 +263,7 @@ def main():
                     seen.append(f"{_ps.NAMES[kind]}: {case}: text ends {m['textEnd']:.0f}, "
                                 f"strip {m['strip'][0]:.0f}-{m['strip'][1]:.0f}, "
                                 f"window {m['window']}, column {m['measure']:.0f}, "
-                                f"scroll bar {m['bar']}"
+                                f"scroll bar {m['bar']}, strips {len(m['flow'])}"
                                 + "".join(f", \"{b['name']}\" ends {-b['past']:.0f} inside"
                                           for b in m["boxes"] if b["columns"]))
     finally:
