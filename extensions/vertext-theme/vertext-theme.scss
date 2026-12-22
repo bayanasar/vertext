@@ -303,6 +303,13 @@ body:has(.chapter-title) #quarto-margin-sidebar {
   /* The rule goes on the side facing the TEXT, which is now above. */
   border-top: 1px solid rgba(128, 128, 128, .25);
 }
+/* A page with no heading still has the element, empty, and it stood there with
+   its border drawn: across the text, as the text runs to the window's end on a
+   page that reserves nothing for a strip (#188). Anything an author puts in
+   the margin keeps it. */
+body:not(:has(#quarto-margin-sidebar > *)) #quarto-margin-sidebar {
+  display: none;
+}
 /* The strip is ONE line of entries running ALONG the top edge. Under
    `vertical-rl` the flex `row` axis is the one that advances along it -- the
    same axis correction the banner needed, and the same trap: `column` would

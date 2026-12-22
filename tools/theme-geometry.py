@@ -28,6 +28,10 @@ the stylesheet that first kept the bar out of the text: it made every column on
 the page as long as the page's, whatever box it stood in or budget it was
 given.
 
+One more, shown red in all three browsers with the stylesheet from before its
+rule. A page with no heading has no TOC, and no strip may stand on it:
+the empty one drew its border across the text (#188).
+
 Each page must also have been opened in the window it was asked for, and have
 nothing under the region's end: the page scrolls along its columns only.
 
@@ -118,12 +122,17 @@ PAGES = {
         "page.qmd": (f"---\ntitle: \"頁面模式\"\nvertext-page: true\n{FORMAT}---\n\n{SECTIONS}"
                      f"::: {{.vertext}}\n{PARA}\n:::\n\n{PARA}\n"),
     },
+    "bare": {
+        "_quarto.yml": "project:\n  type: default\nlang: zh-Hant\n",
+        "page.qmd": f"---\ntitle: \"沒有目錄\"\n{FORMAT}---\n\n{PARA}\n\n{PARA}\n",
+    },
 }
 OPENED = {"page": "page.html", "book": "_book/chapter.html", "boxes": "page.html",
-          "budget": "page.html", "fence": "page.html"}
-CASES = [(name, size) for name in PAGES
-         for size in (SIZES if name in ("page", "book") else
-                      SIZES[:1] if name == "fence" else [SCROLLED])]
+          "budget": "page.html", "fence": "page.html", "bare": "page.html"}
+# The other pages stand in the window whose text scrolls.
+WINDOWS = {"page": SIZES, "book": SIZES, "fence": SIZES[:1],
+           "bare": [SIZES[0], SIZES[2]]}
+CASES = [(name, size) for name in PAGES for size in WINDOWS.get(name, [SCROLLED])]
 
 KNOWN_RED = {}
 
@@ -189,7 +198,11 @@ def problems(where, kind, name, size, m):
         return [f"{where}: the page reported nothing within 120s"]
     if not m["columns"]:
         return [f"{where}: no column on the page, so this measured nothing"]
-    if not m["strip"]:
+    if name == "bare":
+        if m["strip"]:
+            return [f"{where}: an empty TOC strip stands on a page with no heading, its border at "
+                    f"{m['strip'][0]:.0f}px (the text ends at {m['textEnd']:.0f}px)"]
+    elif not m["strip"]:
         return [f"{where}: no TOC strip on the page"]
     if m["asked"] != list(size):
         return [f"{where}: the window is {m['asked'][0]}x{m['asked'][1]}, not the one asked for"]
@@ -215,11 +228,12 @@ def problems(where, kind, name, size, m):
             fails.append(f"{where}: the boxes with columns are not the two it has: {m['boxes']}")
         fails += [f"{where}: a column runs {b['past']:.0f}px past the strip of the box "
                   f"\"{b['name']}\"" for b in m["boxes"] if b["columns"] and b["past"] > 0.5]
-    top, bottom = m["strip"]
+    # With no strip, the text has to end inside the window.
+    top, bottom = m["strip"] or [m["window"]] * 2
     gap = top - m["textEnd"]
     room = CLEARANCE + m["bar"]
     # The "budget" page's text ends where it says, however deep the region is.
-    if gap < 0 or gap > room and name != "budget":
+    if gap < 0 or gap > room and name not in ("budget", "bare"):
         fails.append(f"{where}: the TOC strip begins {gap:.0f}px under the text's end, "
                      f"want 0 to {room}px (text ends at {m['textEnd']:.0f}px, "
                      f"the window at {m['window']}px)")
