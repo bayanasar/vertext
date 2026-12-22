@@ -699,8 +699,8 @@ fn is_curly_quote(text: &str) -> bool {
 /// browser's line-start and line-end rules (CLReq 6.1.1) look at the
 /// characters beside a mark, and a box is not one. So in prose (`keep_edges`)
 /// a box goes into one `vertext-nobreak` span with the opening mark right
-/// before it and the mark right after it that may not begin a line, and that
-/// span does not wrap (`keep_together` says what else it takes). Connector
+/// before it and the marks right after it that may not begin a line, and that
+/// span does not wrap (`keep_together` says how many it takes). Connector
 /// marks, interpuncts and solidi may not begin a line either, and the browser
 /// lets most of them even beside Han, so the slot one follows is held to it
 /// the same way (`joins`). Only the breaks
@@ -740,7 +740,7 @@ fn render_slots(html: &mut String, slots: &[Slot], keep_edges: bool, ranges: &mu
             ranges.after(html, to);
         }
         if grouped {
-            ranges.leave_group(html, base, "</span>");
+            ranges.leave_group(html, base, last, "</span>");
         }
         i = end;
     }
@@ -960,10 +960,15 @@ impl Ranges {
         from
     }
 
-    /// Closes the group `enter_group` opened with `tag`. A range opened in
-    /// the group and still open is suspended before the tag and resumed
-    /// after it.
-    fn leave_group(&mut self, html: &mut String, base: usize, tag: &str) {
+    /// Closes the group `enter_group` opened with `tag`, which ends at `last`
+    /// of the text. A range opened in the group that closes at its end closes
+    /// in it; one still open is suspended before the tag and resumed after it.
+    fn leave_group(&mut self, html: &mut String, base: usize, last: usize, tag: &str) {
+        while let Some(&id) = self.open[base.min(self.open.len())..].last() {
+            let ends = |&(at, opens, of): &(usize, bool, usize)| !opens && of == id && at == last;
+            let Some(k) = self.events.iter().position(ends) else { break };
+            self.apply(html, k);
+        }
         let inside = self.open.split_off(base.min(self.open.len()));
         inside.iter().for_each(|_| html.push(RANGE_SUSPEND));
         html.push_str(tag);
@@ -1018,22 +1023,28 @@ impl Ranges {
 
 /// The slots from `i` on that must share a line: `i..i + 1` unless the slot
 /// at `i` is a box, or an opening mark right before one; then that mark, the
-/// box, and the first mark after it that may not begin a line. Or unless the
-/// slot after `i` is a connector mark, an interpunct or a solidus: the browser
-/// lets those begin a line beside Han too, so the slot at `i` holds it. Either
-/// group then takes a connector and a pair set in one cell after it, one of
-/// each, in either order.
+/// box, and the marks after it that may not begin a line. Or unless the slot
+/// after `i` is a connector mark, an interpunct or a solidus: the browser lets
+/// those begin a line beside Han too, so the slot at `i` holds it, and the
+/// marks after it with it. Either group takes `HELD_MARKS` of them at most.
 ///
-/// One mark on each side is all a box needs, but for those two. The browser
-/// keeps a mark from the box beside it only because a box is not a character,
-/// and between two marks its own rules hold (UAX #14 LB13, LB14: no break
-/// before a closing mark or a stop, none after an opening mark). They do not
-/// reach the connectors `joins` lists, and a pair such as `！？` is set in
-/// one cell with `text-combine-upright`, which Chrome 152 breaks before as
-/// before a box where a group ends. Holding every mark of a run
-/// would also take the run out of the browser's reach where the page lets it
-/// break an overlong word (`overflow-wrap`), as pandoc's page does: after
-/// Han such a run breaks, held after a box it ran past the column's end.
+/// The browser parts a mark from the box beside it only because a box is not a
+/// character; between two marks its own rules hold (UAX #14 LB13, LB14: no
+/// break before a closing mark or a stop, none after an opening mark). So of
+/// the marks before a box the nearest is enough, and in Chrome and Firefox so
+/// is the nearest after it, but for connectors, which those rules do not
+/// reach, and for a pair such as `！？`, set in one cell with
+/// `text-combine-upright`, which Chrome 152 breaks before where a group ends.
+/// WebKit needs them all. Text its rules hold together moves to the next line
+/// as one piece, and it asks whether that is allowed of the element around the
+/// whole piece: with `」` in the group and `。` outside it, that is the column,
+/// which wraps, so the line broke between `sayin` and `」。`, inside the group
+/// (measured in Playwright WebKit 2405, Linux). With both inside, the element
+/// is the group, and the box goes with its marks.
+///
+/// It costs one break in Chrome 152, which ends no line between a curly
+/// closing quotation mark in the group and a box right after it: before
+/// `sayin。”Rust` the line ends early, as before `sayin”Rust`.
 fn keep_together(slots: &[Slot], i: usize) -> (usize, usize) {
     // A formula is a box like a word: `$x$，` must not put the comma at the
     // top of the next line.
@@ -1054,34 +1065,27 @@ fn keep_together(slots: &[Slot], i: usize) -> (usize, usize) {
         return (i, i + 1);
     };
     let mut end = held + 1;
-    if end < slots.len() && may_not_start_a_line(slots, end) {
-        end += 1;
-    }
-    // Then a connector, which the browser would let begin a line even after
-    // a closing mark (`（1990）～`), and a pair set in one cell (`！？`),
-    // which Chrome breaks before where a group ends: one of each, in either
-    // order. Of a longer run of them the rest is the browser's, as of a run
-    // of one connector (`joins`).
-    let (mut connector, mut pair) = (false, false);
-    while end < slots.len() {
-        if !connector && joins(slots, end) {
-            connector = true;
-        } else if !pair && matches!(slots[end], Slot::Combined(_)) {
-            pair = true;
-        } else {
-            break;
-        }
+    while end < slots.len() && end <= held + HELD_MARKS && may_not_start_a_line(slots, end) {
         end += 1;
     }
     (i, end)
 }
 
+/// The most marks one group holds after its box, or after the slot a connector
+/// follows. Real text needs a few closing marks, a stop and a pair or two
+/// (`（《sayin！？》」）。`), or six stops for a long pause. A run has no such
+/// limit, and one held whole is out of the browser's reach where the page lets
+/// it break an overlong word (`overflow-wrap`), as pandoc's page does: after
+/// Han a run longer than the column breaks at its end, held after a box it ran
+/// past it.
+const HELD_MARKS: usize = 8;
+
 /// CLReq 6.1.1's marks that do not begin a line: a closing bracket or
 /// quotation mark, or a pause or stop mark, fullwidth or halfwidth, and a
 /// pair of question and exclamation marks; and a connector mark, an
-/// interpunct or a solidus (`joins`).
+/// interpunct or a solidus (`connects`).
 fn may_not_start_a_line(slots: &[Slot], i: usize) -> bool {
-    joins(slots, i) || match &slots[i] {
+    connects(slots, i) || match &slots[i] {
         Slot::Combined(_) => true,
         Slot::VerticalPunctuation(s) | Slot::CornerPunctuation(s) | Slot::Neutral(s) =>
             matches!(s.as_str(),
@@ -1093,26 +1097,28 @@ fn may_not_start_a_line(slots: &[Slot], i: usize) -> bool {
     }
 }
 
+/// Whether the mark at `i` holds to the slot before it, whatever that slot is:
+/// it connects (`connects`) and is the first of its run, whether the run
+/// repeats one mark (`好～～～`) or takes two in turn (`好～·～·`). The slot
+/// before the run holds the rest with it (`keep_together`), up to its bound,
+/// and a mark past the bound begins no group of its own.
+fn joins(slots: &[Slot], i: usize) -> bool {
+    connects(slots, i)
+        && !i.checked_sub(1).and_then(|j| slots.get(j)).is_some_and(is_joiner)
+}
+
 /// A connector mark, an interpunct or a solidus, as CLReq's tables of marks
 /// list them, with the `~` its text on the connector mark names beside `～`
 /// and the `－` this repository sets as a range mark between numbers: none
 /// may begin a line, and the browser keeps few of them off one even beside
 /// Han. A lone `—` is a connector; two are a dash, which may begin a line, and
-/// which the browser keeps whole. Likewise only the first of a run of these
-/// marks joins, whether the run repeats one mark (`好～～～`) or takes two in
-/// turn (`好～·～·`): held whole, a run could be any length, and one longer
-/// than the column would run past its end.
-fn joins(slots: &[Slot], i: usize) -> bool {
-    let text = |j: Option<usize>| j.and_then(|j| slots.get(j)).map(Slot::text);
-    let after_one = i.checked_sub(1).and_then(|j| slots.get(j)).is_some_and(is_joiner);
-    match &slots[i] {
-        Slot::LatinWord(_) | Slot::MongolianRun(_) | Slot::Space(_) => false,
-        slot if slot.text() == "—" => text(Some(i + 1)) != Some("—") && !after_one,
-        slot => is_joiner(slot) && !after_one,
-    }
+/// which the browser keeps whole.
+fn connects(slots: &[Slot], i: usize) -> bool {
+    is_joiner(&slots[i])
+        && !(slots[i].text() == "—" && slots.get(i + 1).is_some_and(|next| next.text() == "—"))
 }
 
-/// A connector mark, an interpunct or a solidus, as `joins` lists them.
+/// One of the marks `connects` lists, a `—` in a dash among them.
 fn is_joiner(slot: &Slot) -> bool {
     !matches!(slot, Slot::LatinWord(_) | Slot::MongolianRun(_) | Slot::Space(_))
         && matches!(slot.text(),
@@ -1482,17 +1488,23 @@ mod tests {
         assert!(html.contains(&kept(&[slot("upright", "京"), slot("vform", "—")])), "{html}");
         assert_eq!(html.matches("vertext-nobreak").count(), 1, "{html}");
         // Every mark, one at a time, beside Han: the Han before it and the
-        // mark are the one group, whatever kind of slot the mark is. Of a run
-        // of these marks only the first joins, so the group stays that long,
-        // whether the run repeats one mark or takes two in turn.
+        // mark are the one group, whatever kind of slot the mark is. A run of
+        // these marks joins it too, whether the run repeats one mark or takes
+        // two in turn, but for a dash.
         let marks = ["～", "〜", "~", "-", "–", "—", "－", "·", "・", "‧", "/", "／"];
         for mark in marks {
             assert_eq!(groups(&format!("永{mark}永")), [format!("永{mark}")], "{mark}");
-            let run: &[String] = if mark == "—" { &[] } else { &[format!("好{mark}")] };
+            let run: &[String] =
+                if mark == "—" { &[] } else { &[format!("好{mark}{mark}{mark}")] };
             assert_eq!(groups(&format!("好{mark}{mark}{mark}")), run, "{mark}");
             for other in marks.iter().filter(|&&other| other != mark) {
-                assert_eq!(groups(&format!("好{mark}{other}{mark}{other}好")),
-                           [format!("好{mark}")], "{mark}{other}");
+                let run = format!("好{mark}{other}{mark}{other}");
+                assert_eq!(groups(&format!("{run}好")), [run], "{mark}{other}");
+            }
+            // One group holds eight of them, and the rest is the browser's.
+            if mark != "—" {
+                assert_eq!(groups(&format!("好{}好", mark.repeat(20))),
+                           [format!("好{}", mark.repeat(8))], "{mark}");
             }
         }
         // The vertical quotation marks around a box: `〝` opens, and either
@@ -1521,7 +1533,7 @@ mod tests {
         let html = render_document(input, RenderOptions::default());
         assert!(html.contains(&kept(&[slot("latin", "sayin"), slot("corner", "，")])), "{html}");
         assert!(html.contains(&kept(&[slot("vform", "（"), slot("latin", "2026"),
-                                      slot("vform", "）")])), "{html}");
+                                      slot("vform", "）"), slot("corner", "。")])), "{html}");
         assert!(html.contains(&kept(&[slot("vform", "《"), slot("mongolian", "ᠮᠣᠩᠭᠣᠯ"),
                                       slot("vform", "》")])), "{html}");
         assert!(html.contains(&kept(&[slot("latin", "a"), slot("corner", "，")])), "{html}");
@@ -1543,28 +1555,34 @@ mod tests {
         // In code the marks are code, and no edge is kept.
         let code = render_document("x，(y)，", RenderOptions { whole_strip_code: true, ..Default::default() });
         assert!(!code.contains("vertext-nobreak"), "{code}");
-        // Only the mark next to the box holds to it: between two marks the
-        // browser keeps them together itself, and a run held whole could be
-        // any length.
-        assert_eq!(groups("永「（sayin）」永"), ["（sayin）"]);
-        assert_eq!(groups("永sayin。。。。永"), ["sayin。"]);
-        assert_eq!(groups("永《《《ᠮᠣᠩᠭᠣᠯ》》》永"), ["《ᠮᠣᠩᠭᠣᠯ》"]);
-        assert_eq!(groups("永～」永"), ["永～"]);
-        // A connector after the mark is held too, as the browser would let
-        // it begin a line after a closing mark; one after that is not.
+        // Every mark after the box that may not begin a line is held, not the
+        // one beside it alone: with the next one outside the group, WebKit
+        // took both to the next line and left the box behind. Of the marks
+        // before the box one is enough.
+        assert_eq!(groups("永「（sayin）」永"), ["（sayin）」"]);
+        assert_eq!(groups("永sayin」。永"), ["sayin」。"]);
+        assert_eq!(groups("永《「（sayin）」》。永"), ["（sayin）」》。"]);
+        assert_eq!(groups("永《《《ᠮᠣᠩᠭᠣᠯ》》》永"), ["《ᠮᠣᠩᠭᠣᠯ》》》"]);
+        assert_eq!(groups("永（1990～）永"), ["（1990～）"]);
+        assert_eq!(groups("永～」。永"), ["永～」。"]);
+        // Connectors among them, and pairs set in one cell.
         assert_eq!(groups("永（1990）～（2000）永"), ["（1990）～", "（2000）"]);
         assert_eq!(groups("永「sayin」·永"), ["「sayin」·"]);
-        assert_eq!(groups("永sayin。～·～永"), ["sayin。～"]);
-        // A pair set in one cell after the group is held too, as the browser
-        // would begin a line with it there; one pair, not a run of them.
-        assert_eq!(groups("永sayin」！？永"), ["sayin」！？"]);
+        assert_eq!(groups("永sayin。～·～永"), ["sayin。～·～"]);
+        assert_eq!(groups("永「sayin！？」永"), ["「sayin！？」"]);
         assert_eq!(groups("永sayin」～！？永"), ["sayin」～！？"]);
         assert_eq!(groups("永好～！？永"), ["好～！？"]);
-        assert_eq!(groups("永sayin！？！？！？永"), ["sayin！？！？"]);
-        // A connector and a pair, one of each, in either order.
-        assert_eq!(groups("永sayin」！？～永"), ["sayin」！？～"]);
-        assert_eq!(groups("永好·！？～永"), ["好·！？～"]);
-        assert_eq!(groups("永sayin」！？～！？～永"), ["sayin」！？～", "！？～"]);
+        assert_eq!(groups("永sayin！？！？！？永"), ["sayin！？！？！？"]);
+        assert_eq!(groups("永sayin」！？～！？～永"), ["sayin」！？～！？～"]);
+        // An ellipsis, a dash, an opening mark and Han may begin a line, and
+        // end the group.
+        for next in ["……", "——", "“永”", "「永」", "永"] {
+            assert_eq!(groups(&format!("永sayin」{next}")), ["sayin」"], "{next}");
+        }
+        // Eight marks and no more: a run held whole could be any length.
+        assert_eq!(groups("永sayin。。。。。。。。永"), ["sayin。。。。。。。。"]);
+        assert_eq!(groups("永sayin。。。。。。。。。。。。永"), ["sayin。。。。。。。。"]);
+        assert_eq!(groups("永（sayin！？）」』》】”。。。永"), ["（sayin！？）」』》】”。"]);
         // A table cell is not prose, and keeps nothing together.
         let table = render_document("\u{E008}名\u{E009}sayin，\u{E001}", RenderOptions::default());
         assert!(table.contains(&slot("latin", "sayin")), "{table}");
@@ -1994,9 +2012,13 @@ mod tests {
         check(format!("漢字與 ab{o}c de{c}f 兩詞。"), format!("{o}abcdef{c}"), 0);
         check(format!("ᠮᠣᠩᠭᠣᠯ {o}ᠮᠣᠩ{c}ᠭᠣᠯ ᠪᠢᠴᠢᠭ"), format!("{o}ᠮᠣᠩᠭᠣᠯ{c}"), 0);
         check(format!("見（{o}{MATH_SLOT}{c}）。"), format!("見（{o}{MATH_SLOT}{c}）"), 0);
-        check(format!("{o}見（{MATH_SLOT}）{c}。"), format!("{o}見（{MATH_SLOT}）{c}"), 0);
+        check(format!("{o}見（{MATH_SLOT}）。{c}"), format!("{o}見（{MATH_SLOT}）。{c}"), 0);
+        check(format!("見（{MATH_SLOT}{o}）。{c}"), format!("{MATH_SLOT}{o}）。{c}"), 0);
+        // One that begins before the group and ends inside it, or begins
+        // inside it and ends after it, is two pieces.
+        check(format!("{o}見（{MATH_SLOT}）{c}。"), format!("{o}見（{MATH_SLOT}）{c}。"), 1);
         check(format!("{o}見（{c}{MATH_SLOT}）。"), format!("見（{c}{MATH_SLOT}"), 1);
-        check(format!("見（{MATH_SLOT}{o}）。{c}"), format!("{MATH_SLOT}{o}）"), 1);
+        check(format!("見（{MATH_SLOT}{o}）。見{c}"), format!("{MATH_SLOT}{o}）。見{c}"), 1);
     }
 
     thread_local! {

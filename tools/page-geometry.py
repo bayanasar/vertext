@@ -702,19 +702,29 @@ BOX_CLOSING = ["sayin，", "sayin。", "sayin）", "sayin！？", "50%。", "202
                "〔sayin〕", "【sayin】", "〖sayin〗", "〈sayin〉",
                "2000～2010", "1990~2000", "1990－2000", "sayin〜", "sayin~", "sayin-",
                "sayin–", "sayin—", "sayin·", "sayin・", "sayin‧", "sayin/", "sayin／",
-               # Two marks after a box: only the first holds to it, and the
-               # browser keeps the second beside the first itself.
+               # More marks than one after a box, all of which hold to it:
+               # with one left outside the group, WebKit began a line with the
+               # one inside (#173).
                "sayin」。", "sayin）。", "50%）」", "ᠮᠣᠩᠭᠣᠯ》，", "sayin”。", "2000～」",
+               "（1990～）", "《「sayin」》）。", "sayin）。』", "sayin。。。。。。", "好～」。",
                # A closing mark and then a connector, which the browser would
-               # let begin a line after the closing mark: both hold.
+               # let begin a line after the closing mark: both hold. So does a
+               # run of connectors.
                "（1990）～", "sayin」·", "sayin。／", "ᠮᠣᠩᠭᠣᠯ》—",
+               "sayin~~~", "sayin〜〜〜", "sayin～～～", "好～～～",
                # A pair set in one cell is a box to the browser, which would
                # begin a line with it after a held group (#153).
                "sayin」！？", "（1990）？！", "好～！？", "好·！！", "sayin～！？", "ᠮᠣᠩᠭᠣᠯ》？？",
                "sayin」～！？", "sayin！？！？", "sayin」！？～", "（1990）？！～",
-               # A pair after an unheld mark or after Han: the browser keeps it.
-               "sayin」。！？", "（sayin）」！？", "好！？", "好」！？", "好。！！"]
-# Two opening marks before a box: only the second holds to it.
+               "「sayin！？」", "sayin！？！？！？",
+               # A pair after two marks, and one the group does not hold, after
+               # Han: the browser keeps that.
+               "sayin」。！？", "（sayin）」！？", "好！？", "好」！？", "好。！！",
+               # What follows the group may begin a line, and WebKit holds an
+               # ellipsis or an opening quotation mark to the mark before it.
+               "sayin」……", "“sayin”“ok”", "“sayin”“永”", "（sayin）“永”"]
+# Two opening marks before a box: only the second holds to it, and the browser
+# keeps the first beside the second itself.
 BOX_OPENING = ["（sayin）", "「50%」", "《ᠮᠣᠩᠭᠣᠯ》", "「（sayin）」", "《「ᠮᠣᠩᠭᠣᠯ」》",
                "「“sayin”」"]
 BOX_PROBES = ([(probe, k) for probe in BOX_CLOSING for k in range(1, 9)]
@@ -722,7 +732,10 @@ BOX_PROBES = ([(probe, k) for probe in BOX_CLOSING for k in range(1, 9)]
 
 
 def beside_boxes(n):
-    return "\n\n".join("永" * (n - k) + probe + "永永永" for probe, k in BOX_PROBES)
+    """Each probe at its place. A run of `~` is escaped: Markdown would read
+    two as strikeout."""
+    return "\n\n".join("永" * (n - k) + probe.replace("~~~", r"\~\~\~") + "永永永"
+                       for probe, k in BOX_PROBES)
 
 
 def lines_of(column, cell):
@@ -782,8 +795,9 @@ def no_mark_beside_a_box_breaks(m, where):
 
 # A run of connector marks, interpuncts or solidi, twice as long as the
 # column, between Han: one mark over and over, or two in turn. The renderer
-# holds a run's first mark to the slot before it and no more, so a run longer
-# than the column breaks inside it rather than running past the column's end.
+# holds a run's first eight marks to the slot before it and no more, so a run
+# longer than the column breaks inside it rather than running past the
+# column's end.
 RUNS = [*"～〜~-–—－·・‧/／", "～·", "-/", "・／", "—·"]
 
 
@@ -1626,8 +1640,6 @@ CASES = [
 # why, what every one of its problems says and how many it has. Measured in
 # Playwright WebKit 2405 (WebKit 27.2, WPE 2.55.0) on Linux, on the pages
 # Debian 12's pandoc makes.
-NOWRAP_BREAKS = ("WebKit breaks inside a nowrap group before a second closing mark (#173)",
-                 r": a line begins with `[」）》”～]`$")
 # Each space is a slot, in a span of its own, and of two at a line's end WebKit
 # hangs only the second: the first counts in the line and is stretched with the
 # others, so the line ends that much short, 10.4px and 12.3px here. Firefox
@@ -1637,7 +1649,6 @@ NOWRAP_BREAKS = ("WebKit breaks inside a nowrap group before a second closing ma
 DOUBLED_SPACE = ("WebKit hangs only the second of two spaces at a line's end (#183)",
                  r": column \d+, line \d+ ends 1\d\.\dpx from the column's end$")
 KNOWN_RED = {
-    ("webkit", "beside-a-box"): _kr.Known(*NOWRAP_BREAKS, 10),
     ("webkit", "doubled-spaces"): _kr.Known(*DOUBLED_SPACE, 2),
     ("webkit", "doubled-spaces-latin-first"): _kr.Known(*DOUBLED_SPACE, 2),
 }

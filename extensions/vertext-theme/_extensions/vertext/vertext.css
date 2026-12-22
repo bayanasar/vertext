@@ -393,18 +393,32 @@
    line, but a Latin word, a number or a Mongolian run beside them is a box,
    and a line may break on either side of a box: `sayin，` could put the comma
    at the top of a line and `（sayin）` leave the bracket at the foot of one.
-   The renderer puts the box and the one mark on each side that holds to it
-   in this span, and likewise a Han character and the connector mark,
-   interpunct or solidus after it (`永～`, `夫·`), which the browser would
-   let begin a line. Between two marks the browser's own rules hold, but
-   for a connector and a pair set in one cell (`！？`) after the group, one
-   of each, which are held too, so a group is never longer than a box and
-   four marks. One longer than the column still runs past the column's end,
-   where a box alone would overrun by less: `《ᠮᠣᠩᠭᠣᠯᠪᠢᠴᠢᠭ》` in a column of
-   three cells. It stays on its own line and the page does not scroll for
-   it, so that is accepted. */
+   The renderer puts the box in this span, with the opening mark before it
+   and the marks after it that may not begin a line, and likewise a Han
+   character with the connector mark, interpunct or solidus after it (`永～`,
+   `夫·`), which the browser would let begin a line, and the marks after
+   that one. It takes eight marks after the box or the character and leaves
+   the rest of a longer run to the browser, so a group is never longer than
+   a box and nine marks. One longer than the column still runs past the
+   column's end, where a box alone would overrun by less: `《ᠮᠣᠩᠭᠣᠯᠪᠢᠴᠢᠭ》` in
+   a column of three cells. It stays on its own line and the page does not
+   scroll for it, so that is accepted. */
 .vertext-nobreak {
   white-space: nowrap;
+}
+/* WebKit breaks beside the box even so where its rules hold the text after
+   the group to the group's last mark: it moves the two to the next line as
+   one piece, because the column around them may wrap, and leaves the box
+   behind. The marks that may not begin a line are in the group, but an
+   opening quotation mark may follow it, and WebKit holds that to a closing
+   mark: `“GPT”“中文”` began a line with `”“中` (Playwright WebKit 2405,
+   Linux). So there a group ends with a zero-width space, which nothing holds
+   to, and `“中` begins the line instead. It is generated content, so a copy
+   does not have it, and at no size it takes no room in any face.
+   `hanging-punctuation` tells WebKit apart: neither Chrome 152 nor Firefox
+   153 applies it, and neither needs this. */
+@supports (hanging-punctuation: first) {
+  .vertext-nobreak::after { content: "\200B"; font-size: 0; }
 }
 /* A Latin word reads horizontally inside the vertical flow. `inline-block`
    rather than `block`: an inline-level box keeps the selection continuous. */
