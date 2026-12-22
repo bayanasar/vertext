@@ -44,6 +44,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -85,18 +86,24 @@ PROSE = "山川异域，风月同天。寄诸佛子，共结来缘。" * 12
 
 MEASURE = """
 <script>
-// Every face the page falls back to, loaded. WebKit asks for a face in the
-// stack only once layout has found a character the faces before it lack, so
-// with a Latin face first `document.fonts.ready` settled before the Han face
-// had begun to load, and the page measured without it. So: lay out, wait a
-// frame, and wait again while any face is still loading.
+// Every face the page must be set in, loaded: the address names them. WebKit
+// asks for a face in the stack only once layout has found a character the
+// faces before it lack, so with a Latin face first `document.fonts.ready`
+// settled before the Han face had begun to load, and no face was loading in
+// the moment between either. So wait for each by name. One that has not come
+// in 20s is reported as it is, and the gate fails on it.
+const wanted = new URLSearchParams(location.search).getAll('face');
 const facesSettled = async () => {
-  for (let round = 0; round < 10; round++) {
-    await document.fonts.ready;
+  const has = name => [...document.fonts].some(
+    f => f.status === 'loaded' && f.family.replace(/["']/g, '') === name);
+  const deadline = performance.now() + 20000;
+  while (performance.now() < deadline && !wanted.every(has)) {
     document.body.getBoundingClientRect();
-    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-    if (![...document.fonts].some(f => f.status === 'loading')) return;
+    await new Promise(r => setTimeout(r, 20));
   }
+  await document.fonts.ready;
+  document.body.getBoundingClientRect();
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 };
 // The faces, and every image decoded: an image not yet drawn is a box of
 // nothing, which fits any column.
@@ -1635,6 +1642,11 @@ KNOWN_RED = {
     ("webkit", "doubled-spaces-latin-first"): _kr.Known(*DOUBLED_SPACE, 2),
 }
 
+def address(name, families):
+    """The page's name with the faces it must wait for before it measures."""
+    return name + "?" + urllib.parse.urlencode({"face": families}, doseq=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pandoc", default="pandoc")
@@ -1684,9 +1696,9 @@ def main():
             if not args.quarto:
                 unmeasured.append(f"{name}: needs --quarto, a callout and a tabset are Quarto's")
                 continue
-            m = _ps.measure(browser, work, quarto_page(args.quarto, work, case, text, meta, body,
-                                                       options.get("stylesheet")),
-                            window, kind)
+            m = _ps.measure(browser, work, address(
+                quarto_page(args.quarto, work, case, text, meta, body,
+                            options.get("stylesheet")), families), window, kind)
         if "stylesheet" in options and not options.get("quarto"):
             stylesheet = f"{case}.css"
             (work / stylesheet).write_text(options["stylesheet"](
@@ -1695,9 +1707,9 @@ def main():
             # Measure the column this window and mode give, then build for it.
             key = (kind, window, tuple(sorted(meta.items())))
             if key not in measured:
-                probe = _ps.measure(browser, work, page(args.pandoc, work, f"{case}-probe",
-                                                        PROSE, meta, families[:1]), window,
-                                    kind)
+                probe = _ps.measure(browser, work, address(
+                    page(args.pandoc, work, f"{case}-probe", PROSE, meta, families[:1]),
+                    families[:1]), window, kind)
                 measured[key] = probe and round(max(probe["heights"]) / probe["cell"])
             if not measured[key]:
                 unmeasured.append(f"{name}: the probe page reported no column")
@@ -1705,8 +1717,9 @@ def main():
             cells = measured[key]
             text, checks = text(cells), [built_for(cells), *checks]
         if not options.get("quarto"):
-            m = _ps.measure(browser, work, page(args.pandoc, work, case, text, meta, body,
-                                                stylesheet), window, kind)
+            m = _ps.measure(browser, work, address(
+                page(args.pandoc, work, case, text, meta, body, stylesheet), families),
+                window, kind)
         if m is None:
             unmeasured.append(f"{name}: the page reported nothing within 120s")
             continue
