@@ -1621,15 +1621,18 @@ CASES = [
 # Debian 12's pandoc makes.
 NOWRAP_BREAKS = ("WebKit breaks inside a nowrap group before a second closing mark (#173)",
                  r": a line begins with `[」）》”～]`$")
-TRAILING_SPACE = ("WebKit ends a justified bichig line 4.3px short of the column (#174)",
-                  r": column \d+, line \d+ ends \d+\.\dpx from the column's end$")
+# Each space is a slot, in a span of its own, and of two at a line's end WebKit
+# hangs only the second: the first counts in the line and is stretched with the
+# others, so the line ends that much short, 10.4px and 12.3px here. Firefox
+# hangs only the second too, 9px short, which GECKO_LINE_END lets by. Two spaces
+# reach the page only from a host that passes its text as it is; pandoc makes
+# them one.
+DOUBLED_SPACE = ("WebKit hangs only the second of two spaces at a line's end (#183)",
+                 r": column \d+, line \d+ ends 1\d\.\dpx from the column's end$")
 KNOWN_RED = {
     ("webkit", "beside-a-box"): _kr.Known(*NOWRAP_BREAKS, 10),
-    ("webkit", "spaces-bichig"): _kr.Known(*TRAILING_SPACE, 8),
-    ("webkit", "spaces-bichig-latin-first"): _kr.Known(*TRAILING_SPACE, 8),
-    ("webkit", "doubled-spaces"): _kr.Known(*TRAILING_SPACE, 5),
-    ("webkit", "doubled-spaces-latin-first"): _kr.Known(*TRAILING_SPACE, 5),
-    ("webkit", "spaces-bichig-no-text-justify"): _kr.Known(*TRAILING_SPACE, 8),
+    ("webkit", "doubled-spaces"): _kr.Known(*DOUBLED_SPACE, 2),
+    ("webkit", "doubled-spaces-latin-first"): _kr.Known(*DOUBLED_SPACE, 2),
 }
 
 def main():

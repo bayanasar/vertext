@@ -242,20 +242,28 @@
    stack, as Bootstrap and Quarto have it, the space measured 15px in Noto
    Sans and 12px in DejaVu Sans, where a CJK face made it 9px. So the space
    is set in the face this stylesheet ships, turned as Latin is, so that its
-   advance is the face's horizontal one, .26em, and the word spacing makes
-   it up to half a cell. Upright, its advance was the browser's to choose:
+   advance is the face's horizontal one, .26em, and letter spacing makes it
+   up to half a cell. Upright, its advance was the browser's to choose:
    Chrome took `vmtx`, one em (18px), Firefox the face's ascent and descent,
    1.75em (31.5px), so `-.5em` left a space of 22.5px in Firefox. Nor does
    a percentage help: `calc(.5em - 100%)` gave 9px in Firefox 140 and 22.5px
    in Firefox 153. A page with a space then loads that face, Mongolian or
    not. At no size the space needs no face, but it then has no box across
-   the line: the caret test could no longer click it. */
+   the line: the caret test could no longer click it.
+   Letter spacing and not word spacing, which measures the same in Chrome and
+   Firefox: at a line's end WebKit hangs a space's advance and its letter
+   spacing, but counts its word spacing as part of the line. With the .24em
+   as word spacing every justified line of bichig ended that much short of
+   the column in WebKit, 4.3px, its space lying across the column's end. Word
+   spacing is 0 so that a page's own neither lengthens the space nor brings
+   that back. */
 .vertext-column-prose .vertext-space {
   display: inline;
   white-space: pre-wrap;
   font-family: "Vertext Noto Sans Mongolian", "Noto Sans Mongolian";
   text-orientation: mixed;
-  word-spacing: .24em;
+  letter-spacing: .24em;
+  word-spacing: 0;
 }
 /* A Mongolian paragraph is justified top and bottom (MLReq 7.2): every line
    but the last ends at the column's end, and the spaces between its words
