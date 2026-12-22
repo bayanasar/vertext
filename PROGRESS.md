@@ -1880,7 +1880,8 @@ nothing in the core may foreclose it.
   is a container with no `/dev/kvm` and no privileged flag, so it cannot host
   an emulator, and no device is attached to that machine or reachable from it
   for `adb` to use — checked, not assumed. Run by hand on
-  c228bdc7: a Flutter application built against the binding and run on an
+  the commit that divides the build directory by the platform floor: a
+  Flutter application built against the binding and run on an
   Android emulator (API 36, x86-64, `flutter build apk --target-platform
   android-x64`) laid `山川异域，风月同天` out as the same nine slots Linux
   gives, with the library reporting 0.6.0-dev; with the binding's version
@@ -2027,11 +2028,6 @@ nothing in the core may foreclose it.
   outside its column or misorder columns.
   Linux WebKit is not Safari: its font back end, shaping and system faces
   differ, so what an iPhone draws is still unmeasured.
-
-- **The Dart binding builds for Linux only.** Its build hook refuses other
-  targets with a message. Android, iOS, macOS and Windows each need a Rust
-  target and a test on that platform. The theme itself, in the wabisabi kit,
-  has not been started (#67).
 
 ## Decisions
 
