@@ -26,8 +26,8 @@ Usage
 --webkit is Playwright's WebKit for Linux, its `pw_run.sh`. That is WebKit's
 layout engine, not Safari: the font back end, shaping and system faces differ
 from macOS and iOS, and the faces here are the pinned ones in every browser.
-A case a browser is known to fail is listed in KNOWN_RED with its issue
-(tools/known-red.py).
+A case a browser is known to fail is listed in KNOWN_RED with its issue and
+the problems it is excused (tools/known-red.py).
 
 A callout and a tabset are Quarto's own nodes, so that case goes through
 `quarto render` instead, with the extension installed as a project installs
@@ -1615,19 +1615,22 @@ CASES = [
 ]
 
 
-# (browser, case) to the open issue that tracks why it fails there. Measured
-# in Playwright WebKit 2405 (WebKit 27.2, WPE 2.55.0) on Linux.
-NOWRAP_BREAKS = "WebKit breaks inside a nowrap group before a second closing mark (#173)"
-TRAILING_SPACE = "WebKit ends a justified bichig line 4.3px short of the column (#174)"
+# The cases a browser is known to fail, each with the open issue that tracks
+# why, what every one of its problems says and how many it has. Measured in
+# Playwright WebKit 2405 (WebKit 27.2, WPE 2.55.0) on Linux, on the pages
+# Debian 12's pandoc makes.
+NOWRAP_BREAKS = ("WebKit breaks inside a nowrap group before a second closing mark (#173)",
+                 r": a line begins with `[」）》”～]`$")
+TRAILING_SPACE = ("WebKit ends a justified bichig line 4.3px short of the column (#174)",
+                  r": column \d+, line \d+ ends \d+\.\dpx from the column's end$")
 KNOWN_RED = {
-    ("webkit", "beside-a-box"): NOWRAP_BREAKS,
-    ("webkit", "spaces-bichig"): TRAILING_SPACE,
-    ("webkit", "spaces-bichig-latin-first"): TRAILING_SPACE,
-    ("webkit", "doubled-spaces"): TRAILING_SPACE,
-    ("webkit", "doubled-spaces-latin-first"): TRAILING_SPACE,
-    ("webkit", "spaces-bichig-no-text-justify"): TRAILING_SPACE,
+    ("webkit", "beside-a-box"): _kr.Known(*NOWRAP_BREAKS, 10),
+    ("webkit", "spaces-bichig"): _kr.Known(*TRAILING_SPACE, 8),
+    ("webkit", "spaces-bichig-latin-first"): _kr.Known(*TRAILING_SPACE, 8),
+    ("webkit", "doubled-spaces"): _kr.Known(*TRAILING_SPACE, 5),
+    ("webkit", "doubled-spaces-latin-first"): _kr.Known(*TRAILING_SPACE, 5),
+    ("webkit", "spaces-bichig-no-text-justify"): _kr.Known(*TRAILING_SPACE, 8),
 }
-
 
 def main():
     ap = argparse.ArgumentParser()

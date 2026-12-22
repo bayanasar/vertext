@@ -92,7 +92,7 @@ WINDOW = (len(MARKS) * 2 * CELL, len(LEGS) * len(FACES) * ROWS * 5 * CELL)
 # which no list may excuse.
 FACES_LOADED = "the faces load"
 CASES = {FACES_LOADED} | {f"{face}, {leg}" for leg, _ in LEGS for _, face in FACES}
-# (browser, case) to the open issue that tracks why it fails there.
+# The cases a browser is known to fail, as tools/known-red.py lists them.
 KNOWN_RED = {
 }
 
@@ -239,8 +239,8 @@ def main():
     finally:
         shutil.rmtree(work, ignore_errors=True)
     fails, reds = _kr.settle(results, KNOWN_RED, CASES, {kind for kind, _ in browsers})
-    fails += [f"{browser}: {FACES_LOADED} cannot be a known red ({issue})"
-              for (browser, case), issue in KNOWN_RED.items() if case == FACES_LOADED]
+    fails += [f"{browser}: {FACES_LOADED} cannot be a known red ({red.issue})"
+              for (browser, case), red in KNOWN_RED.items() if case == FACES_LOADED]
     _kr.report(reds)
     if fails:
         print(f"FAIL: {len(fails)} problem(s)")

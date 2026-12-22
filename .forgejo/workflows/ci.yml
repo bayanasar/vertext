@@ -446,11 +446,19 @@ jobs:
           echo "Playwright WebKit $WEBKIT_REVISION (WebKit $WEBKIT_VERSION), Linux, WPE:"
           /opt/webkit/pw_run.sh --headless --version
 
+      # A gate below may list a case a browser is known to fail, with its
+      # issue. This checks the rule that keeps such a list honest: the case
+      # fails the gate the day it passes, and when it fails in a way it was
+      # not listed for.
+      - name: A known red excuses only what it was listed for
+        if: ${{ !cancelled() }}
+        id: known-red
+        run: python3 tools/known-red.py --self-test
+
       # Every case in Chrome, in Firefox and in WebKit: a space was 22.5px in
-      # Firefox, half a cell in Chrome, while this ran in Chrome alone. A case
-      # a browser is known to fail is listed in the gate with its issue, and
-      # fails the gate the day it passes. A callout and a tabset are Quarto's,
-      # so that case is rendered with the Quarto above.
+      # Firefox, half a cell in Chrome, while this ran in Chrome alone. A
+      # callout and a tabset are Quarto's, so that case is rendered with the
+      # Quarto above.
       - name: The page keeps CLReq's geometry
         if: ${{ !cancelled() }}
         id: page-geometry
