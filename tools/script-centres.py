@@ -43,9 +43,12 @@ import pathlib
 import shutil
 import subprocess
 import sys
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 SHIPPED = ROOT / "extensions" / "vertext"
 SHIPPED_FILES = ["vertext.css", "NotoSansMongolian-Regular.ttf"]
@@ -218,7 +221,7 @@ def main():
         sys.exit(f"no binary at {BINARY} -- cargo build --release -p vertext-cli")
     browsers = _ps.browsers(args, _bg.find_chrome)
     cjk = _pg.fetch_fonts(pathlib.Path(args.fonts))["Noto Sans SC"]
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-centres-"))
+    work = browser_process.workspace("vertext-centres-", args.keep)
     for name in SHIPPED_FILES:
         shutil.copy(SHIPPED / name, work / name)
     shutil.copy(cjk, work / cjk.name)
@@ -228,10 +231,6 @@ def main():
         f, r = run(kind, browser, cjk, cell, work, args.css)
         results[(kind, f"{cell}px")] = f
         report += r
-    if args.keep:
-        print(f"left in {work}")
-    else:
-        shutil.rmtree(work, ignore_errors=True)
     if args.report:
         print("\n".join(report))
     cases = {f"{cell}px" for cell in cells}

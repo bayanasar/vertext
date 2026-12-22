@@ -249,7 +249,7 @@ def main():
         sys.exit(f"no binary at {BINARY} -- cargo build --release -p vertext-cli")
     opened = browsers(args)
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-progression-"))
+    work = browser_process.workspace("vertext-progression-")
     shutil.copy(STYLESHEET, work / STYLESHEET.name)
     shutil.copy(FONT, work / FONT.name)
     fails, lines = [], []
@@ -279,7 +279,6 @@ def main():
                              f"x={m['last'][0]:.0f}")
             lines.append(f"{where}: {m['columns']} columns in a {m['clientWidth']}px region "
                          f"scrolling {m['scrollWidth']}px; the first opens at x={left:.0f}")
-    shutil.rmtree(work, ignore_errors=True)
     for line in fails:
         print("FAIL: " + line)
     if fails:

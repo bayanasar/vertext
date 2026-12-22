@@ -40,7 +40,6 @@ import pathlib
 import re
 import subprocess
 import sys
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -196,6 +195,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chrome")
     ap.add_argument("--binary", default=str(BINARY))
+    ap.add_argument("--keep", action="store_true", help="leave the measured pages behind")
     ap.add_argument("--cjk-font",
                     help="a font with the probe character, for a system with none")
     ap.add_argument("--viewport", action="append",
@@ -222,7 +222,7 @@ def main():
                          f"{done.stderr.strip()}")
             into[mode] = done.stdout
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-measure-"))
+    work = browser_process.workspace("vertext-measure-", args.keep)
     print(f"{'viewport':>11}  {'inner h':>7}  {'mode':<9} {'declared':<32} "
           f"{'column px':>9} {'chars/col':>10} {'px/char':>8}")
     print("-" * 93)
@@ -257,7 +257,6 @@ def main():
     print(f"page mode spans {min(page.values())}px to {max(page.values())}px.")
     print(f"Both budget a declared count of the {cell:g}px cell, capped by the space "
           f"there is (#26), so a window with room shows the same length in both.")
-    print(f"      pages left in {work}")
     return 0
 
 

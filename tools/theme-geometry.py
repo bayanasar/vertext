@@ -56,11 +56,13 @@ import importlib.util
 import os
 import pathlib
 import shutil
-import subprocess
 import sys
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 
 
@@ -172,8 +174,8 @@ def render(quarto, work, name, stylesheet):
     for file, text in PAGES[name].items():
         (site / file).write_text(text, encoding="utf-8")
     env = dict(os.environ, PATH=f"{BINARY.parent}:{pathlib.Path(quarto).parent}:{os.environ['PATH']}")
-    done = subprocess.run([str(quarto), "render", "--quiet"], cwd=site, env=env,
-                          capture_output=True, text=True, timeout=600)
+    done = browser_process.run([str(quarto), "render", "--quiet"], timeout=600, cwd=site,
+                               env=env)
     if done.returncode != 0:
         sys.exit(f"{name}: quarto render failed:\n{done.stderr[-2000:]}")
     page = site / OPENED[name]
@@ -249,25 +251,22 @@ def main():
     if not quarto:
         sys.exit(f"no quarto at {args.quarto}")
     args.quarto = pathlib.Path(quarto).resolve()
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-theme-geometry-"))
+    work = browser_process.workspace("vertext-theme-geometry-")
     results, seen = {}, []
-    try:
-        for name in PAGES:
-            site = render(args.quarto, work, name, args.stylesheet)
-            for (kind, browser), size in ((b, s) for b in browsers for n, s in CASES if n == name):
-                case = f"{name} at {size[0]}x{size[1]}"
-                m = _ps.measure(browser, site, OPENED[name], size, kind)
-                results[(kind, case)] = problems(f"{_ps.NAMES[kind]}: {case}", kind, name,
-                                                 size, m)
-                if m and m["columns"] and m["strip"]:
-                    seen.append(f"{_ps.NAMES[kind]}: {case}: text ends {m['textEnd']:.0f}, "
-                                f"strip {m['strip'][0]:.0f}-{m['strip'][1]:.0f}, "
-                                f"window {m['window']}, column {m['measure']:.0f}, "
-                                f"scroll bar {m['bar']}, strips {len(m['flow'])}"
-                                + "".join(f", \"{b['name']}\" ends {-b['past']:.0f} inside"
-                                          for b in m["boxes"] if b["columns"]))
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+    for name in PAGES:
+        site = render(args.quarto, work, name, args.stylesheet)
+        for (kind, browser), size in ((b, s) for b in browsers for n, s in CASES if n == name):
+            case = f"{name} at {size[0]}x{size[1]}"
+            m = _ps.measure(browser, site, OPENED[name], size, kind)
+            results[(kind, case)] = problems(f"{_ps.NAMES[kind]}: {case}", kind, name,
+                                             size, m)
+            if m and m["columns"] and m["strip"]:
+                seen.append(f"{_ps.NAMES[kind]}: {case}: text ends {m['textEnd']:.0f}, "
+                            f"strip {m['strip'][0]:.0f}-{m['strip'][1]:.0f}, "
+                            f"window {m['window']}, column {m['measure']:.0f}, "
+                            f"scroll bar {m['bar']}, strips {len(m['flow'])}"
+                            + "".join(f", \"{b['name']}\" ends {-b['past']:.0f} inside"
+                                      for b in m["boxes"] if b["columns"]))
     cases = {f"{name} at {w}x{h}" for name, (w, h) in CASES}
     fails, reds = _kr.settle(results, KNOWN_RED, cases, {kind for kind, _ in browsers})
     _kr.report(reds)

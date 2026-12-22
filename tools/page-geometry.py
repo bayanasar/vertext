@@ -43,11 +43,14 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 SHIM = ROOT / "tools" / "quarto-shim.lua"
 STYLESHEET = ROOT / "extensions" / "vertext" / "vertext.css"
@@ -481,8 +484,8 @@ def quarto_page(quarto, work, name, text, meta, body_faces, stylesheet=None):
     source.write_text(f"---\ntitle: {name}\nvertext: true\n{front}filters: [vertext]\n"
                       f"format: {{vertext-html: default}}\n---\n\n{text}\n", encoding="utf-8")
     env = dict(os.environ, PATH=f"{BINARY.parent}:{os.environ['PATH']}")
-    done = subprocess.run([quarto, "render", str(source), "--quiet"], cwd=project,
-                          capture_output=True, text=True, env=env, timeout=300)
+    done = browser_process.run([quarto, "render", str(source), "--quiet"], timeout=300,
+                               cwd=project, env=env)
     out = project / f"{name}.html"
     if done.returncode != 0 or not out.exists():
         sys.exit(f"quarto render failed:\n{done.stderr[-2000:]}")
@@ -1687,7 +1690,7 @@ def main():
         browsers.append(("webkit", pathlib.Path(args.webkit)))
     fonts = fetch_fonts(pathlib.Path(args.fonts))
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-geometry-"))
+    work = browser_process.workspace("vertext-geometry-")
     shutil.copy(STYLESHEET, work / STYLESHEET.name)
     shutil.copy(MONGOLIAN, work / MONGOLIAN.name)
     for family, path in fonts.items():
@@ -1748,7 +1751,6 @@ def main():
         lines.append(f"{name} at {window[0]}x{window[1]}: columns "
                      f"{sorted(set(m['heights']))}px of a {m['cell']}px cell"
                      + (f"; {m['gap']}" if "gap" in m else ""))
-    shutil.rmtree(work, ignore_errors=True)
     fails, reds = _kr.settle(results, KNOWN_RED, {c[0] for c in CASES},
                              {kind for kind, _ in browsers})
     _kr.report(reds)

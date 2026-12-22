@@ -64,9 +64,12 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
+
 BINARY = ROOT / "target" / "release" / "vertext"
 STYLESHEET = ROOT / "extensions" / "vertext" / "vertext.css"
 
@@ -343,18 +346,12 @@ def main():
     browsers = _ps.browsers(args, _bg.find_chrome)
     fonts = _pg.fetch_fonts(pathlib.Path(args.fonts))
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-punctuation-"))
+    work = browser_process.workspace("vertext-punctuation-", args.keep)
     results, report = {}, []
-    try:
-        for path in fonts.values():
-            shutil.copy(path, work / path.name)
-        for (kind, browser), case in ((b, c) for b in browsers for c in pages("")):
-            results[(kind, case)] = problems(kind, browser, fonts, work, args.css, case, report)
-    finally:
-        if args.keep:
-            print(f"pages and screenshots left in {work}")
-        else:
-            shutil.rmtree(work, ignore_errors=True)
+    for path in fonts.values():
+        shutil.copy(path, work / path.name)
+    for (kind, browser), case in ((b, c) for b in browsers for c in pages("")):
+        results[(kind, case)] = problems(kind, browser, fonts, work, args.css, case, report)
     if args.report:
         print("\n".join(report))
     fails, reds = _kr.settle(results, KNOWN_RED, set(pages("")), {kind for kind, _ in browsers})

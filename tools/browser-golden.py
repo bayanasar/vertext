@@ -551,22 +551,16 @@ def main():
                      f"way; tools/delivery-golden.py owns that assertion")
         line_cells.append((name, done.stdout))
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-browser-"))
+    work = browser_process.workspace("vertext-browser-", args.keep)
     shutil.copy(FONT, work / FONT.name)
     fails = []
-    try:
-        for kind, browser in browsers:
-            for check in (lambda: runs_problems(kind, browser, work, cells, texts, args.css),
-                          lambda: lines_problems(kind, browser, work, line_cells, args.css)):
-                try:
-                    fails += [f"{_ps.NAMES[kind]}: {f}" for f in check()]
-                except NoShot as problem:
-                    fails.append(f"{_ps.NAMES[kind]}: {problem}")
-    finally:
-        if args.keep:
-            print(f"      pages and screenshots left in {work}")
-        else:
-            shutil.rmtree(work, ignore_errors=True)
+    for kind, browser in browsers:
+        for check in (lambda: runs_problems(kind, browser, work, cells, texts, args.css),
+                      lambda: lines_problems(kind, browser, work, line_cells, args.css)):
+            try:
+                fails += [f"{_ps.NAMES[kind]}: {f}" for f in check()]
+            except NoShot as problem:
+                fails.append(f"{_ps.NAMES[kind]}: {problem}")
     for fail in fails:
         print(f"FAIL: {fail}")
     if fails:

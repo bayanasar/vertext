@@ -40,7 +40,6 @@ import importlib.util
 import pathlib
 import shutil
 import sys
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WASM = ROOT / "target" / "wasm32-unknown-unknown" / "release" / "vertext_wasm.wasm"
@@ -49,6 +48,7 @@ FONT = ROOT / "goldens" / "fonts" / "NotoSansMongolian-Regular.ttf"
 # The version declarations (tools/versions.py), and the release archive's
 # builder for the module's name.
 sys.path.insert(0, str(ROOT / "tools"))
+import browser_process  # noqa: E402
 import versions  # noqa: E402
 _spec = importlib.util.spec_from_file_location("wasm_archive", ROOT / "tools" / "wasm-archive.py")
 archive = importlib.util.module_from_spec(_spec)
@@ -75,7 +75,7 @@ def main():
                  f"--target wasm32-unknown-unknown")
     browsers = _ps.browsers(args)
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-caret-"))
+    work = browser_process.workspace("vertext-caret-")
     for source in (ROOT / "examples" / "wasm" / "caret.html",
                    ROOT / "examples" / "wasm" / "vertext.mjs",
                    ROOT / "extensions" / "vertext" / "vertext.css", FONT):
@@ -107,7 +107,6 @@ def main():
         else:
             lines.append(f"{name}: {result['clicks']} clicks, {result['follows']} caret moves")
             fails += [f"{name}: {line}" for line in refusals(kind, browser, work)]
-    shutil.rmtree(work, ignore_errors=True)
     for line in fails:
         print("FAIL: " + line)
     if fails:
@@ -149,8 +148,8 @@ def refusals(kind, browser, work):
     ]
     fails = []
     for name, wanted, file, content in cases:
-        case = pathlib.Path(tempfile.mkdtemp(prefix="vertext-caret-refuse-"))
-        shutil.copytree(work, case, dirs_exist_ok=True)
+        case = work / "refused"
+        shutil.copytree(work, case, ignore=shutil.ignore_patterns("refused"))
         (case / file).write_bytes(content)
         result = _ps.measure(browser, case, SELFTEST, WINDOW, kind)
         shutil.rmtree(case, ignore_errors=True)

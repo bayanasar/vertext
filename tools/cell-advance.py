@@ -221,24 +221,21 @@ def main():
         browsers.append(("webkit", pathlib.Path(args.webkit)))
     fonts = _pg.fetch_fonts(pathlib.Path(args.fonts))
 
-    work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-cell-advance-"))
-    try:
-        for path in fonts.values():
-            shutil.copy(path, work / path.name)
-        (work / "marks.html").write_text(build(fonts), encoding="utf-8")
-        results, ran = {}, []
-        for kind, browser in browsers:
-            report = measure(kind, browser, work, "marks.html")
-            if report is None:
-                results[(kind, FACES_LOADED)] = [f"{kind}: the page never reported"]
-                continue
-            agent = report["browser"].rsplit(") ", 1)[-1]
-            # WebKit's user agent ends in Safari's name; what ran is not Safari.
-            ran.append(f"Playwright WebKit on Linux ({agent})" if kind == "webkit" else agent)
-            for case, found in problems(report).items():
-                results[(kind, case)] = [f"{kind}: {f}" for f in found]
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
+    work = browser_process.workspace("vertext-cell-advance-")
+    for path in fonts.values():
+        shutil.copy(path, work / path.name)
+    (work / "marks.html").write_text(build(fonts), encoding="utf-8")
+    results, ran = {}, []
+    for kind, browser in browsers:
+        report = measure(kind, browser, work, "marks.html")
+        if report is None:
+            results[(kind, FACES_LOADED)] = [f"{kind}: the page never reported"]
+            continue
+        agent = report["browser"].rsplit(") ", 1)[-1]
+        # WebKit's user agent ends in Safari's name; what ran is not Safari.
+        ran.append(f"Playwright WebKit on Linux ({agent})" if kind == "webkit" else agent)
+        for case, found in problems(report).items():
+            results[(kind, case)] = [f"{kind}: {f}" for f in found]
     fails, reds = _kr.settle(results, KNOWN_RED, CASES, {kind for kind, _ in browsers})
     fails += [f"{browser}: {FACES_LOADED} cannot be a known red ({red.issue})"
               for (browser, case), red in KNOWN_RED.items() if case == FACES_LOADED]
