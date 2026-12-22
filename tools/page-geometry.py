@@ -86,7 +86,7 @@ PROSE = "山川异域，风月同天。寄诸佛子，共结来缘。" * 12
 
 MEASURE = """
 <script>
-// Every face the page must be set in, loaded: the address names them. WebKit
+// Every face the case names, loaded: the address lists them. WebKit
 // asks for a face in the stack only once layout has found a character the
 // faces before it lack, so with a Latin face first `document.fonts.ready`
 // settled before the Han face had begun to load, and no face was loading in
@@ -1651,7 +1651,7 @@ CASES = [
 # reach the page only from a host that passes its text as it is; pandoc makes
 # them one.
 DOUBLED_SPACE = ("WebKit hangs only the second of two spaces at a line's end (#183)",
-                 r": column \d+, line \d+ ends 1\d\.\dpx from the column's end$")
+                 r": column \d+, line \d+ ends 1[02]\.\dpx from the column's end$")
 KNOWN_RED = {
     ("webkit", "doubled-spaces"): _kr.Known(*DOUBLED_SPACE, 2),
     ("webkit", "doubled-spaces-latin-first"): _kr.Known(*DOUBLED_SPACE, 2),
