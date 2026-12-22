@@ -17,7 +17,19 @@ has room, a column must keep its whole measure. One window with room, 900x1600,
 is too narrow for the text, so the text scrolls there and a scroll bar may
 stand under it. It guards the measure against the bar: the bar comes out of the
 gap under the text, where Firefox's once took a character off every column
-(#185). Shown red in Firefox with the stylesheet from before that rule.
+(#185). Shown red in Firefox with the stylesheet from before that rule. A bar
+that takes no room there tests nothing, so in Firefox that fails.
+
+Two more pages, in that window. One has boxes, Divs with a class, one padded
+and one of a fixed height: a column must end inside the strip that holds it.
+The other declares the space for its columns itself, 300px
+(`--vertext-column-theme-height`), and must be given that. Both shown red with
+the stylesheet that first kept the bar out of the text: it made every column on
+the page as long as the page's, whatever box it stood in or budget it was
+given.
+
+Each page must also have been opened in the window it was asked for, and have
+nothing under the region's end: the page scrolls along its columns only.
 
 A scroll bar that takes room stands between the text and the strip, and its
 height is added to CLEARANCE. Chrome runs without one (`--hide-scrollbars`),
@@ -68,10 +80,14 @@ CHARS = 34
 # The gap the theme keeps between a column's end and the region's (2rem), the
 # wrapper's border and padding, and the rounding of a line to the cell.
 CLEARANCE = 64
-SIZES = [(1280, 700), (900, 1600), (1600, 1600), (1600, 2200)]
+# The window whose text scrolls though it is tall enough for the whole measure.
+SCROLLED = (900, 1600)
+SIZES = [(1280, 700), SCROLLED, (1600, 1600), (1600, 2200)]
 PARA = "鬱鬱澗底松，離離山上苗。以彼徑寸莖，蔭此百尺條。世冑躡高位，英俊沉下僚。地勢使之然，由來非一朝。" * 2
 SECTIONS = "".join(f"## {h}\n\n{PARA}\n\n{PARA}\n\n" for h in ["第一節", "第二節", "第三節"])
 FORMAT = "format:\n  vertext-theme-html:\n    theme: [cosmo, vertext-theme.scss]\n"
+# The space the "budget" page declares for its columns: 16 cells and a part.
+BUDGET = 300
 PAGES = {
     "page": {
         "_quarto.yml": "project:\n  type: default\nlang: zh-Hant\n",
@@ -83,8 +99,22 @@ PAGES = {
         "index.qmd": f"# 前言\n\n{PARA}\n",
         "chapter.qmd": f"# 目錄位置\n\n{SECTIONS}",
     },
+    "boxes": {
+        "_quarto.yml": "project:\n  type: default\nlang: zh-Hant\n",
+        "page.qmd": (f"---\ntitle: \"盒子\"\n{FORMAT}---\n\n{SECTIONS}"
+                     f"::: {{.card .p-5}}\n{PARA}\n:::\n\n"
+                     f"::: {{.short style=\"height: 300px\"}}\n{PARA}\n:::\n"),
+    },
+    "budget": {
+        "_quarto.yml": "project:\n  type: default\nlang: zh-Hant\n",
+        "own.css": f"body {{ --vertext-column-theme-height: {BUDGET}px; }}\n",
+        "page.qmd": f"---\ntitle: \"預算\"\n{FORMAT}    css: own.css\n---\n\n{SECTIONS}",
+    },
 }
-OPENED = {"page": "page.html", "book": "_book/chapter.html"}
+OPENED = {"page": "page.html", "book": "_book/chapter.html", "boxes": "page.html",
+          "budget": "page.html"}
+CASES = [(name, size) for name in PAGES
+         for size in (SIZES if name in ("page", "book") else [SCROLLED])]
 
 KNOWN_RED = {}
 
@@ -95,10 +125,22 @@ window.addEventListener('load', () => document.fonts.ready.then(() => setTimeout
   const strip = document.querySelector('#quarto-margin-sidebar');
   const s = strip && strip.getBoundingClientRect();
   const region = document.querySelector('main');
+  // Each box's columns, and how far the longest runs past the end of the strip
+  // it stands in, its padding left out.
+  const boxes = [...document.querySelectorAll('main .vertext')]
+    .filter(v => v.parentElement !== region).map(v => {
+      const end = v.getBoundingClientRect().bottom - parseFloat(getComputedStyle(v).paddingBottom);
+      const inside = columns.filter(c => c.parentElement === v);
+      return { name: v.parentElement.className, columns: inside.length,
+               past: Math.max(...inside.map(c => c.getBoundingClientRect().bottom)) - end };
+    });
   fetch('/result', { method: 'POST', body: JSON.stringify({
     window: innerHeight,
+    asked: [outerWidth, outerHeight],
     columns: columns.length,
+    boxes,
     bar: region.offsetHeight - region.clientHeight,
+    under: region.scrollHeight - region.clientHeight,
     textEnd: Math.max(...columns.map(c => c.getBoundingClientRect().bottom)),
     measure: Math.max(...columns.map(c => parseFloat(getComputedStyle(c).height))),
     strip: s && s.height ? [s.top, s.bottom] : null,
@@ -126,27 +168,45 @@ def render(quarto, work, name, stylesheet):
     return site
 
 
-def problems(where, size, m):
+def problems(where, kind, name, size, m):
     if m is None:
         return [f"{where}: the page reported nothing within 120s"]
     if not m["columns"]:
         return [f"{where}: no column on the page, so this measured nothing"]
     if not m["strip"]:
         return [f"{where}: no TOC strip on the page"]
+    if m["asked"] != list(size):
+        return [f"{where}: the window is {m['asked'][0]}x{m['asked'][1]}, not the one asked for"]
     fails = []
+    if kind == "firefox" and size == SCROLLED and not m["bar"]:
+        fails.append(f"{where}: no scroll bar takes room, so nothing here tests what one does "
+                     f"to the measure")
+    want = CHARS * CELL
+    if name == "budget":
+        want = BUDGET // CELL * CELL
+    if name == "boxes":
+        if [b["name"] for b in m["boxes"] if b["columns"]] != ["card p-5", "short"]:
+            fails.append(f"{where}: the boxes with columns are not the two it has: {m['boxes']}")
+        fails += [f"{where}: a column runs {b['past']:.0f}px past the strip of the box "
+                  f"\"{b['name']}\"" for b in m["boxes"] if b["columns"] and b["past"] > 0.5]
     top, bottom = m["strip"]
     gap = top - m["textEnd"]
     room = CLEARANCE + m["bar"]
-    if not 0 <= gap <= room:
+    # The "budget" page's text ends where it says, however deep the region is.
+    if name != "budget" and not 0 <= gap <= room:
         fails.append(f"{where}: the TOC strip begins {gap:.0f}px under the text's end, "
                      f"want 0 to {room}px (text ends at {m['textEnd']:.0f}px, "
                      f"the window at {m['window']}px)")
+    if m["under"]:
+        fails.append(f"{where}: {m['under']}px stand under the region's end, where a link can "
+                     f"scroll the page and the wheel cannot scroll it back")
     if bottom > m["window"] + 0.5:
         fails.append(f"{where}: the TOC strip ends at {bottom:.0f}px, past the window's "
                      f"{m['window']}px")
-    if size[1] >= 1600 and abs(m["measure"] - CHARS * CELL) > 0.5:
-        fails.append(f"{where}: a column is {m['measure']:.0f}px long, not its whole "
-                     f"measure of {CHARS * CELL}px")
+    if size[1] >= 1600 and abs(m["measure"] - want) > 0.5:
+        fails.append(f"{where}: a column is {m['measure']:.0f}px long, not "
+                     + (f"the {want}px that fit in the {BUDGET}px the page declares"
+                        if name == "budget" else f"its whole measure of {want}px"))
     return fails
 
 
@@ -170,18 +230,21 @@ def main():
     try:
         for name in PAGES:
             site = render(args.quarto, work, name, args.stylesheet)
-            for (kind, browser), size in ((b, s) for b in browsers for s in SIZES):
+            for (kind, browser), size in ((b, s) for b in browsers for n, s in CASES if n == name):
                 case = f"{name} at {size[0]}x{size[1]}"
                 m = _ps.measure(browser, site, OPENED[name], size, kind)
-                results[(kind, case)] = problems(f"{_ps.NAMES[kind]}: {case}", size, m)
+                results[(kind, case)] = problems(f"{_ps.NAMES[kind]}: {case}", kind, name,
+                                                 size, m)
                 if m and m["columns"] and m["strip"]:
                     seen.append(f"{_ps.NAMES[kind]}: {case}: text ends {m['textEnd']:.0f}, "
                                 f"strip {m['strip'][0]:.0f}-{m['strip'][1]:.0f}, "
                                 f"window {m['window']}, column {m['measure']:.0f}, "
-                                f"scroll bar {m['bar']}")
+                                f"scroll bar {m['bar']}"
+                                + "".join(f", \"{b['name']}\" ends {-b['past']:.0f} inside"
+                                          for b in m["boxes"] if b["columns"]))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    cases = {f"{name} at {w}x{h}" for name in PAGES for w, h in SIZES}
+    cases = {f"{name} at {w}x{h}" for name, (w, h) in CASES}
     fails, reds = _kr.settle(results, KNOWN_RED, cases, {kind for kind, _ in browsers})
     _kr.report(reds)
     if fails:
@@ -193,8 +256,8 @@ def main():
           + (f", but for the {len(reds)} known red case(s) above" if reds else "") + ": "
           f"on a page and on a book's chapter in vertext-theme, at {len(SIZES)} window "
           f"sizes, the TOC strip begins within {CLEARANCE}px under the text, and a scroll "
-          f"bar that takes room, and ends inside the window, and a window with room keeps "
-          f"the whole measure")
+          f"bar that takes room, and ends inside the window, a window with room keeps "
+          f"the whole measure, a box's columns end inside it, and a page's own budget holds")
     for line in sorted(seen, key=lambda s: s.split(":")[0]):
         print(f"      {line}")
 

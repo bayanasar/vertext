@@ -637,8 +637,8 @@ body:has(.chapter-title) .footer {
   --vertext-region-height: min(calc(100vh - var(--vertext-nav-depth) - #{$vertext-toc-size}),
                                var(--vertext-text-depth));
   height: var(--vertext-region-height) !important;
-  /* The height above, by the name the column's length reads it (below). A
-     branch that sets another height states it here. */
+  /* The height above, by the name the strip's own reads it (below). A branch
+     that sets another height states it here. */
   --vertext-text-room: var(--vertext-region-height);
   bottom: auto;
   min-height: 0 !important;
@@ -987,27 +987,27 @@ body {
    Chrome, left 33 characters of the 34 the page declares, in a window with
    room for them all.
 
-   So where the window lets the region be as deep as the text needs, a column
-   is its whole measure long. The gap holds the bar, and the region and the
-   strip stay where they are. The room is compared, not `100%`: without a bar
-   the two rules then agree at every height, and nothing moves for a reader who
-   has none. In a window too short for that depth the difference below is
-   negative, and 10000 times over even the 1/64px a zoomed window can be short
-   by is far below any budget, so `max()` leaves the budget as the filter
-   reckoned it.
+   So where the window lets the region be as deep as the text needs, a strip
+   standing in the page's flow holds columns as long as it does without a bar.
+   The strip gives up its bottom padding, 1rem, which is more than either bar
+   takes: its content is as long as before, and it still ends above the bar.
+   Any deeper and `main` could be scrolled down by the difference, by a link or
+   a search, and not back by the wheel. The region and the TOC strip stay where
+   they are. In a window too short for the region's whole depth the difference
+   below is negative, and 10000 times over even the 1/64px a zoomed window can
+   be short by puts it far below `100%`, which stays.
 
-   A property cannot be set from itself, so the filter's budget passes through
-   a name of its own. A callout or a tab holds a strip shorter than the page's
-   and keeps that budget, which it caps by its own height. */
-#quarto-content { --vertext-column-budget: var(--vertext-column-height); }
-#quarto-content > main {
-  --vertext-column-height:
-    max(var(--vertext-column-budget),
-        calc(var(--vertext-column-chars, 34) * var(--vertext-cell, 18px)
-             + 10000 * min(0px, var(--vertext-text-room) - var(--vertext-text-depth))));
-}
-#quarto-content > main :is(.callout-body, .tab-pane) {
-  --vertext-column-height: var(--vertext-column-budget);
+   The strip is made deeper, not the column's budget longer. A budget is
+   inherited by every box on the page, and a column as long as the page's ran
+   past the strip of a padded card and far past a box of a fixed height; and it
+   overrode a shorter budget the page declared. A strip in a box, which is any
+   Div the author gave a class, is not a child of `main` and is as deep as its
+   box. In page mode `main` is not what scrolls, and has no bar. */
+body main > .vertext:not(.vertext-page) {
+  padding-bottom: 0;
+  height: calc(max(100%, var(--vertext-text-depth)
+                         + 10000 * min(0px, var(--vertext-text-room) - var(--vertext-text-depth)))
+               - 1rem);
 }
 /* The glass overlay belongs to the slide-in behaviour, which no longer
    happens: the sidebar is pinned. Left visible it covers the page. */

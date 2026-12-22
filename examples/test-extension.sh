@@ -485,11 +485,12 @@ else
 fi
 # Where the window has room for the whole measure, a scroll bar must come out
 # of the gap under the text and not out of the text (#185): `100%` is what the
-# bar leaves, and a bar of 12px cost every column a character. The rule sets the
-# budget again on `main`, from the room there is. `tools/theme-geometry.py`
-# measures it in a browser whose bar takes room.
-if grep -rho '#quarto-content>main{[^}]*}' "$theme/_site/site_libs/"*/*.css 2>/dev/null \
-     | grep -- '--vertext-column-height:' | grep -q 'var(--vertext-text-room)'; then
+# bar leaves, and a bar of 12px cost every column a character. The rule makes a
+# strip in the page's flow as deep as the text needs, from the room there is,
+# and leaves a strip in a box alone. `tools/theme-geometry.py` measures it in a
+# browser whose bar takes room.
+if grep -rho 'body main>.vertext:not(.vertext-page){[^}]*}' "$theme/_site/site_libs/"*/*.css 2>/dev/null \
+     | grep 'height:calc(max(100%' | grep -q 'var(--vertext-text-room)'; then
   printf 'ok   a scroll bar comes out of the gap, not out of the text\n'
 else
   printf 'FAIL a scroll bar takes a character off every column again\n'
