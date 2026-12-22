@@ -1092,6 +1092,11 @@ const HELD_MARKS: usize = 8;
 /// pair of question and exclamation marks; and a connector mark, an
 /// interpunct or a solidus (`connects`). The halfwidth `･` is here and not
 /// among those, as every browser keeps it from beginning a line beside Han.
+/// Beyond CLReq's list are the marks that are the same thing in another
+/// character: `‼` and its like for the pairs, the small forms, and the
+/// guillemets, by the side they stand on in `«…»`. Where a language turns them
+/// round, `»…«`, neither holds to the box between them, and each holds to a box
+/// that touches it from outside.
 fn may_not_start_a_line(slots: &[Slot], i: usize) -> bool {
     connects(slots, i) || match &slots[i] {
         Slot::Combined(_) => true,
@@ -1100,7 +1105,9 @@ fn may_not_start_a_line(slots: &[Slot], i: usize) -> bool {
                 "）" | "］" | "｝" | "〕" | "〉" | "》" | "」" | "』" | "】" | "〗" | "〙" | "〛"
                 | "｠" | "｣" | "〞" | "〟" | ")" | "]" | "}" | "’" | "”"
                 | "、" | "，" | "。" | "．" | "；" | "：" | "！" | "？" | "､" | "｡" | "･"
-                | "," | "." | ";" | ":" | "!" | "?"),
+                | "," | "." | ";" | ":" | "!" | "?"
+                | "‼" | "⁇" | "⁈" | "⁉" | "⦆" | "»" | "›" | "﹚" | "﹜" | "﹞"
+                | "﹐" | "﹒" | "﹔" | "﹕" | "﹖" | "﹗"),
         _ => false,
     }
 }
@@ -1126,11 +1133,13 @@ fn connects(slots: &[Slot], i: usize) -> bool {
         && !(slots[i].text() == "—" && slots.get(i + 1).is_some_and(|next| next.text() == "—"))
 }
 
-/// One of the marks `connects` lists, a `—` in a dash among them.
+/// One of the marks `connects` lists, a `—` in a dash among them, and the small
+/// comma `﹑`: Unicode breaks lines around it as around an ideograph (UAX #14
+/// class ID), so it needs holding to Han as they do.
 fn is_joiner(slot: &Slot) -> bool {
     !matches!(slot, Slot::LatinWord(_) | Slot::MongolianRun(_) | Slot::Space(_))
         && matches!(slot.text(),
-                    "～" | "〜" | "~" | "-" | "–" | "—" | "－" | "·" | "・" | "‧" | "/" | "／")
+                    "﹑" | "～" | "〜" | "~" | "-" | "–" | "—" | "－" | "·" | "・" | "‧" | "/" | "／")
 }
 
 /// An opening bracket or quotation mark: CLReq 6.1.1's marks that do not end
@@ -1140,7 +1149,8 @@ fn may_not_end_a_line(slot: &Slot) -> bool {
         Slot::VerticalPunctuation(s) | Slot::CornerPunctuation(s) | Slot::Neutral(s) =>
             matches!(s.as_str(),
                 "（" | "［" | "｛" | "〔" | "〈" | "《" | "「" | "『" | "【" | "〖" | "〘" | "〚"
-                | "｟" | "｢" | "〝" | "(" | "[" | "{" | "‘" | "“"),
+                | "｟" | "｢" | "〝" | "(" | "[" | "{" | "‘" | "“"
+                | "⦅" | "«" | "‹" | "﹙" | "﹛" | "﹝"),
         _ => false,
     }
 }
@@ -1595,14 +1605,19 @@ mod tests {
         // among them: a closing one holds to the box before it and an opening
         // one to the box after it, in whichever kind of slot.
         for pair in ["（）", "［］", "｛｝", "〔〕", "〈〉", "《》", "「」", "『』", "【】", "〖〗",
-                     "〘〙", "〚〛", "｟｠", "｢｣", "〝〞", "〝〟", "‘’", "“”"] {
-            let (open, close) = pair.split_at(3);
+                     "〘〙", "〚〛", "｟｠", "｢｣", "〝〞", "〝〟", "‘’", "“”",
+                     "⦅⦆", "«»", "‹›", "﹙﹚", "﹛﹜", "﹝﹞"] {
+            let (open, close) = pair.split_at(pair.len() / 2);
             assert_eq!(groups(&format!("永{open}sayin{close}永")), [format!("{open}sayin{close}")]);
         }
-        for mark in "、，。．；：！？｡､･".chars() {
+        for mark in "、，。．；：！？｡､･‼⁇⁈⁉﹐﹑﹒﹔﹕﹖﹗".chars() {
             assert_eq!(groups(&format!("永sayin{mark}永")), [format!("sayin{mark}")]);
         }
         assert_eq!(groups("永｢sayin｣｡永"), ["｢sayin｣｡"]);
+        // The small comma holds to Han as well, where a browser lets it begin
+        // a line; the other small forms need no help there.
+        assert_eq!(groups("永﹑永"), ["永﹑"]);
+        assert!(groups("永﹐永«永»永‼永").is_empty());
         // A table cell is not prose, and keeps nothing together.
         let table = render_document("\u{E008}名\u{E009}sayin，\u{E001}", RenderOptions::default());
         assert!(table.contains(&slot("latin", "sayin")), "{table}");

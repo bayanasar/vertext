@@ -644,8 +644,9 @@ def numbers_keep_affixes(m, where):
 # `～` as Taiwan's second form, and `－` is the range mark this repository sets
 # between numbers. The rarer brackets and the halfwidth marks, which CLReq does
 # not list, are marks of the same kinds.
-PROHIBITED = ("、，。．；：！？｡､"
-              "」』”’〞〟）］｝〕】〗〉》〙〛｠｣"
+PROHIBITED = ("、，。．；：！？｡､‼⁇⁈⁉"
+              "」』”’〞〟）］｝〕】〗〉》〙〛｠｣⦆»›"
+              "﹐﹑﹒﹔﹕﹖﹗﹚﹜﹞"
               "～〜~-–—－·・‧/／･")
 
 
@@ -669,7 +670,7 @@ def no_mark_starts_a_line(m, where):
 
 
 # And the other end: an opening mark placed in the last cell of the first line.
-OPENING = "「『“‘〝（［｛〔【〖〈《〘〚｟｢"
+OPENING = "「『“‘〝（［｛〔【〖〈《〘〚｟｢⦅«‹﹙﹛﹝"
 
 
 def line_end(n):
@@ -709,6 +710,11 @@ BOX_CLOSING = ["sayin，", "sayin。", "sayin）", "sayin！？", "50%。", "202
                # The rarer brackets and the halfwidth marks, alone and doubled.
                "sayin〙", "sayin〛", "sayin｠", "sayin｣", "sayin｡", "sayin､", "sayin･",
                "sayin｣｡", "ᠮᠣᠩᠭᠣᠯ〛，", "50%｣､", "（sayin）｡",
+               # The pairs of question and exclamation marks that are one
+               # character, guillemets, and the small forms.
+               "sayin‼", "50%⁇", "ᠮᠣᠩᠭᠣᠯ⁈", "sayin⁉", "«sayin»", "«ᠮᠣᠩᠭᠣᠯ»。", "‹sayin›",
+               "⦅sayin⦆", "﹙sayin﹚", "﹛sayin﹜", "﹝sayin﹞", "sayin﹐", "sayin﹑",
+               "sayin﹒", "sayin﹔", "sayin﹕", "sayin﹖", "sayin﹗",
                # More marks than one after a box, all of which hold to it:
                # with one left outside the group, WebKit began a line with the
                # one inside (#173).
@@ -732,7 +738,8 @@ BOX_CLOSING = ["sayin，", "sayin。", "sayin）", "sayin！？", "50%。", "202
                "sayin」……", "“sayin”“ok”", "“sayin”“永”", "（sayin）“永”"]
 # Two opening marks before a box: only the second holds to it, and the browser
 # keeps the first beside the second itself.
-BOX_OPENING = ["（sayin）", "「50%」", "《ᠮᠣᠩᠭᠣᠯ》", "「（sayin）」", "《「ᠮᠣᠩᠭᠣᠯ」》",
+BOX_OPENING = ["«ᠮᠣᠩᠭᠣᠯ»", "‹50%›", "（sayin）", "「50%」", "《ᠮᠣᠩᠭᠣᠯ》", "「（sayin）」",
+               "《「ᠮᠣᠩᠭᠣᠯ」》",
                "「“sayin”」", "〘sayin", "〚sayin", "｟sayin", "｢sayin", "｢sayin｣｡", "「〚sayin〛」"]
 BOX_PROBES = ([(probe, k) for probe in BOX_CLOSING for k in range(1, 9)]
               + [(probe, k) for probe in BOX_OPENING for k in range(1, 4)])
