@@ -1821,12 +1821,18 @@ nothing in the core may foreclose it.
     column of the stem's edge lighter, and without it the stem read .06 of a
     cell off. What it allows of a centre, .05 of a cell, is the same in all.
   - Every browser a tool opens now goes through `tools/browser_process.py`.
-  - A scroll bar no longer costs the theme's columns a character (#185): in a
-    window with room for the whole measure it takes its height from the gap
-    above the TOC. Before, a column had 33 of its 34 characters in Firefox
-    (12px bar) and in Chrome with a visible bar (15px); the gates had not seen
-    it, as their Chrome hides its bars. In a window up to about 20px too low
-    for that, a column beside a bar still has 33.
+  - In vertext-theme a scroll bar no longer costs a column of the page's own
+    flow a character (#185): in a window with room for the whole measure the
+    bar comes out of the gap above the TOC. Before, a column had 33 of its 34
+    characters in Firefox (12px bar) and in Chrome with a visible bar (15px);
+    the gates had not seen it, as their Chrome hides its bars. The first fix
+    set the column's length and so ran columns in a padded card or a box of
+    fixed height past the box, with no bar at all (found in review); the one
+    kept gives the room to the flow's own strips, and without a bar 1884
+    columns and tables measure as before. `theme-geometry` holds both, a page
+    that declares its own budget, and that `main` does not scroll down. A
+    column in a card, a callout or a tab, or in a window too low, may still
+    have a character less beside a bar than without one.
 
 - **In WebKit the marks after a box stay on its line, and a justified bichig
   line ends at the column's end** (#173, #174, #179). Measured in Playwright
