@@ -639,10 +639,11 @@ def numbers_keep_affixes(m, where):
 # marks, interpuncts and solidi. A lone `—` is a connector; two are a dash,
 # which may begin a line. CLReq's text on the connector mark gives `~` beside
 # `～` as Taiwan's second form, and `－` is the range mark this repository sets
-# between numbers.
-PROHIBITED = ("、，。．；：！？"
-              "」』”’〞〟）］｝〕】〗〉》"
-              "～〜~-–—－·・‧/／")
+# between numbers. The rarer brackets and the halfwidth marks, which CLReq does
+# not list, are marks of the same kinds.
+PROHIBITED = ("、，。．；：！？｡､"
+              "」』”’〞〟）］｝〕】〗〉》〙〛｠｣"
+              "～〜~-–—－·・‧/／･")
 
 
 def line_start(n):
@@ -665,7 +666,7 @@ def no_mark_starts_a_line(m, where):
 
 
 # And the other end: an opening mark placed in the last cell of the first line.
-OPENING = "「『“‘〝（［｛〔【〖〈《"
+OPENING = "「『“‘〝（［｛〔【〖〈《〘〚｟｢"
 
 
 def line_end(n):
@@ -702,6 +703,9 @@ BOX_CLOSING = ["sayin，", "sayin。", "sayin）", "sayin！？", "50%。", "202
                "〔sayin〕", "【sayin】", "〖sayin〗", "〈sayin〉",
                "2000～2010", "1990~2000", "1990－2000", "sayin〜", "sayin~", "sayin-",
                "sayin–", "sayin—", "sayin·", "sayin・", "sayin‧", "sayin/", "sayin／",
+               # The rarer brackets and the halfwidth marks, alone and doubled.
+               "sayin〙", "sayin〛", "sayin｠", "sayin｣", "sayin｡", "sayin､", "sayin･",
+               "sayin｣｡", "ᠮᠣᠩᠭᠣᠯ〛，", "50%｣､", "（sayin）｡",
                # More marks than one after a box, all of which hold to it:
                # with one left outside the group, WebKit began a line with the
                # one inside (#173).
@@ -726,7 +730,7 @@ BOX_CLOSING = ["sayin，", "sayin。", "sayin）", "sayin！？", "50%。", "202
 # Two opening marks before a box: only the second holds to it, and the browser
 # keeps the first beside the second itself.
 BOX_OPENING = ["（sayin）", "「50%」", "《ᠮᠣᠩᠭᠣᠯ》", "「（sayin）」", "《「ᠮᠣᠩᠭᠣᠯ」》",
-               "「“sayin”」"]
+               "「“sayin”」", "〘sayin", "〚sayin", "｟sayin", "｢sayin", "｢sayin｣｡", "「〚sayin〛」"]
 BOX_PROBES = ([(probe, k) for probe in BOX_CLOSING for k in range(1, 9)]
               + [(probe, k) for probe in BOX_OPENING for k in range(1, 4)])
 

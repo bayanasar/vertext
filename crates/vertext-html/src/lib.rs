@@ -1083,15 +1083,16 @@ const HELD_MARKS: usize = 8;
 /// CLReq 6.1.1's marks that do not begin a line: a closing bracket or
 /// quotation mark, or a pause or stop mark, fullwidth or halfwidth, and a
 /// pair of question and exclamation marks; and a connector mark, an
-/// interpunct or a solidus (`connects`).
+/// interpunct or a solidus (`connects`). The halfwidth `･` is here and not
+/// among those, as every browser keeps it from beginning a line beside Han.
 fn may_not_start_a_line(slots: &[Slot], i: usize) -> bool {
     connects(slots, i) || match &slots[i] {
         Slot::Combined(_) => true,
         Slot::VerticalPunctuation(s) | Slot::CornerPunctuation(s) | Slot::Neutral(s) =>
             matches!(s.as_str(),
-                "）" | "］" | "｝" | "〕" | "〉" | "》" | "」" | "』" | "】" | "〙" | "〗" | "｠"
-                | "〞" | "〟" | ")" | "]" | "}" | "’" | "”"
-                | "、" | "，" | "。" | "．" | "；" | "：" | "！" | "？"
+                "）" | "］" | "｝" | "〕" | "〉" | "》" | "」" | "』" | "】" | "〗" | "〙" | "〛"
+                | "｠" | "｣" | "〞" | "〟" | ")" | "]" | "}" | "’" | "”"
+                | "、" | "，" | "。" | "．" | "；" | "：" | "！" | "？" | "､" | "｡" | "･"
                 | "," | "." | ";" | ":" | "!" | "?"),
         _ => false,
     }
@@ -1131,8 +1132,8 @@ fn may_not_end_a_line(slot: &Slot) -> bool {
     match slot {
         Slot::VerticalPunctuation(s) | Slot::CornerPunctuation(s) | Slot::Neutral(s) =>
             matches!(s.as_str(),
-                "（" | "［" | "｛" | "〔" | "〈" | "《" | "「" | "『" | "【" | "〘" | "〖" | "｟"
-                | "〝" | "(" | "[" | "{" | "‘" | "“"),
+                "（" | "［" | "｛" | "〔" | "〈" | "《" | "「" | "『" | "【" | "〖" | "〘" | "〚"
+                | "｟" | "｢" | "〝" | "(" | "[" | "{" | "‘" | "“"),
         _ => false,
     }
 }
@@ -1583,6 +1584,18 @@ mod tests {
         assert_eq!(groups("永sayin。。。。。。。。永"), ["sayin。。。。。。。。"]);
         assert_eq!(groups("永sayin。。。。。。。。。。。。永"), ["sayin。。。。。。。。"]);
         assert_eq!(groups("永（sayin！？）」』》】”。。。永"), ["（sayin！？）」』》】”。"]);
+        // Every bracket and stop, the rarer brackets and the halfwidth marks
+        // among them: a closing one holds to the box before it and an opening
+        // one to the box after it, in whichever kind of slot.
+        for pair in ["（）", "［］", "｛｝", "〔〕", "〈〉", "《》", "「」", "『』", "【】", "〖〗",
+                     "〘〙", "〚〛", "｟｠", "｢｣", "〝〞", "〝〟", "‘’", "“”"] {
+            let (open, close) = pair.split_at(3);
+            assert_eq!(groups(&format!("永{open}sayin{close}永")), [format!("{open}sayin{close}")]);
+        }
+        for mark in "、，。．；：！？｡､･".chars() {
+            assert_eq!(groups(&format!("永sayin{mark}永")), [format!("sayin{mark}")]);
+        }
+        assert_eq!(groups("永｢sayin｣｡永"), ["｢sayin｣｡"]);
         // A table cell is not prose, and keeps nothing together.
         let table = render_document("\u{E008}名\u{E009}sayin，\u{E001}", RenderOptions::default());
         assert!(table.contains(&slot("latin", "sayin")), "{table}");
