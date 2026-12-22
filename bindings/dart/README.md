@@ -92,10 +92,11 @@ filter and the binary: a library from another release is refused with both
 versions named. The handshake is in Dart and runs wherever the library
 loads, so it is the same check on a phone as on a desktop.
 
-For Android the hook needs the NDK, release 27 or newer — its linker is the
-per-API-level clang wrapper, and the wrappers arrived in r19 while the ones
-this is written against arrived in r27. Flutter passes the NDK it resolved
-from the Android SDK. A host that passes no C compiler names it:
+For Android the hook needs the NDK. It links through the clang wrapper the
+NDK ships for each API level, and names the levels it found when the one the
+application asks for is not among them. The one release it has been run with
+is r28c (28.2.13676358), in CI and by hand. Flutter passes the NDK it
+resolved from the Android SDK. A host that passes no C compiler names it:
 
 ```yaml
 hooks:
