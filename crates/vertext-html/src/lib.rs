@@ -962,11 +962,18 @@ impl Ranges {
 
     /// Closes the group `enter_group` opened with `tag`, which ends at `last`
     /// of the text. A range opened in the group that closes at its end closes
-    /// in it; one still open is suspended before the tag and resumed after it.
+    /// in it, after the empty ranges it holds there; one still open is
+    /// suspended before the tag and resumed after it.
     fn leave_group(&mut self, html: &mut String, base: usize, last: usize, tag: &str) {
         while let Some(&id) = self.open[base.min(self.open.len())..].last() {
             let ends = |&(at, opens, of): &(usize, bool, usize)| !opens && of == id && at == last;
             let Some(k) = self.events.iter().position(ends) else { break };
+            for j in 0..k {
+                let (at, _, of) = self.events[j];
+                if at == last && !self.done[j] && self.span(of) == (last, last) {
+                    self.apply(html, j);
+                }
+            }
             self.apply(html, k);
         }
         let inside = self.open.split_off(base.min(self.open.len()));
@@ -2027,6 +2034,8 @@ mod tests {
         check(format!("見（{o}{MATH_SLOT}{c}）。"), format!("見（{o}{MATH_SLOT}{c}）"), 0);
         check(format!("{o}見（{MATH_SLOT}）。{c}"), format!("{o}見（{MATH_SLOT}）。{c}"), 0);
         check(format!("見（{MATH_SLOT}{o}）。{c}"), format!("{MATH_SLOT}{o}）。{c}"), 0);
+        // An empty one at the group's end stays inside the one that holds it.
+        check(format!("漢{MATH_SLOT}{o}，{o}{c}{c}字"), format!("{o}，{o}{c}{c}"), 0);
         // One that begins before the group and ends inside it, or begins
         // inside it and ends after it, is two pieces.
         check(format!("{o}見（{MATH_SLOT}）{c}。"), format!("{o}見（{MATH_SLOT}）{c}。"), 1);
