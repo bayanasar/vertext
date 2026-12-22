@@ -483,6 +483,18 @@ else
   printf 'FAIL the column budget went back to viewport arithmetic\n'
   failures=$((failures + 1))
 fi
+# Where the window has room for the whole measure, a scroll bar must come out
+# of the gap under the text and not out of the text (#185): `100%` is what the
+# bar leaves, and a bar of 12px cost every column a character. The rule sets the
+# budget again on `main`, from the room there is. `tools/theme-geometry.py`
+# measures it in a browser whose bar takes room.
+if grep -rho '#quarto-content>main{[^}]*}' "$theme/_site/site_libs/"*/*.css 2>/dev/null \
+     | grep -- '--vertext-column-height:' | grep -q 'var(--vertext-text-room)'; then
+  printf 'ok   a scroll bar comes out of the gap, not out of the text\n'
+else
+  printf 'FAIL a scroll bar takes a character off every column again\n'
+  failures=$((failures + 1))
+fi
 # A table cell needs the ABSOLUTE cap instead: its containing block is the
 # table, whose height is content-derived, so a percentage max-height has
 # nothing to resolve against and is dropped entirely.

@@ -637,6 +637,9 @@ body:has(.chapter-title) .footer {
   --vertext-region-height: min(calc(100vh - var(--vertext-nav-depth) - #{$vertext-toc-size}),
                                var(--vertext-text-depth));
   height: var(--vertext-region-height) !important;
+  /* The height above, by the name the column's length reads it (below). A
+     branch that sets another height states it here. */
+  --vertext-text-room: var(--vertext-region-height);
   bottom: auto;
   min-height: 0 !important;
   max-width: none;
@@ -891,13 +894,15 @@ body:not(:has(#quarto-sidebar .sidebar-item)) #quarto-content {
 }
 body:not(:has(#quarto-margin-sidebar a)) #quarto-content {
   bottom: 0;
-  height: calc(100vh - var(--vertext-nav-depth)) !important;
+  --vertext-text-room: calc(100vh - var(--vertext-nav-depth));
+  height: var(--vertext-text-room) !important;
 }
 /* Neither strip: the text gets the whole height. Written out because the two
    rules above each state only their own edge, and a page with no sidebar AND
    no headings needs both released at once. */
 body:not(:has(#quarto-sidebar .sidebar-item)):not(:has(#quarto-margin-sidebar a)) #quarto-content {
-  height: 100vh !important;
+  --vertext-text-room: 100vh;
+  height: var(--vertext-text-room) !important;
 }
 
 /* A book's region starts under its own, shallower strip.
@@ -921,7 +926,8 @@ body:has(.chapter-title):has(#quarto-margin-sidebar a) #quarto-content {
 body:has(.chapter-title):not(:has(#quarto-margin-sidebar a)) #quarto-content {
   top: var(--vertext-nav-depth);
   bottom: 0;
-  height: calc(100vh - var(--vertext-nav-depth)) !important;
+  --vertext-text-room: calc(100vh - var(--vertext-nav-depth));
+  height: var(--vertext-text-room) !important;
 }
 
 /* ── How far a column runs before it wraps ───────────────────────────────
@@ -974,6 +980,34 @@ body {
      apart, which is how the region insets went wrong in the first place. */
   --vertext-cell-cap:
     calc(100vh - var(--vertext-nav-depth) - #{$vertext-toc-size} - #{$vertext-column-gap});
+}
+/* A scroll bar under the text comes out of the gap, not out of the text
+   (#185). `100%` above is what the bar leaves of the region, and a region as
+   deep as its text has nothing to spare: a 12px bar in Firefox, 15px in
+   Chrome, left 33 characters of the 34 the page declares, in a window with
+   room for them all.
+
+   So where the window lets the region be as deep as the text needs, a column
+   is its whole measure long. The gap holds the bar, and the region and the
+   strip stay where they are. The room is compared, not `100%`: without a bar
+   the two rules then agree at every height, and nothing moves for a reader who
+   has none. In a window too short for that depth the difference below is
+   negative, and 10000 times over even the 1/64px a zoomed window can be short
+   by is far below any budget, so `max()` leaves the budget as the filter
+   reckoned it.
+
+   A property cannot be set from itself, so the filter's budget passes through
+   a name of its own. A callout or a tab holds a strip shorter than the page's
+   and keeps that budget, which it caps by its own height. */
+#quarto-content { --vertext-column-budget: var(--vertext-column-height); }
+#quarto-content > main {
+  --vertext-column-height:
+    max(var(--vertext-column-budget),
+        calc(var(--vertext-column-chars, 34) * var(--vertext-cell, 18px)
+             + 10000 * min(0px, var(--vertext-text-room) - var(--vertext-text-depth))));
+}
+#quarto-content > main :is(.callout-body, .tab-pane) {
+  --vertext-column-height: var(--vertext-column-budget);
 }
 /* The glass overlay belongs to the slide-in behaviour, which no longer
    happens: the sidebar is pinned. Left visible it covers the page. */

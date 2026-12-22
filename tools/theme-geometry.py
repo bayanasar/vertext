@@ -13,8 +13,11 @@ Two pages through Quarto, the theme and the binary, each at four window sizes
 in each browser: a page with no section sidebar, and a book's chapter under its
 chapter strip. At each size the strip must begin under the text's last column,
 no further than CLEARANCE below it, and end inside the window; where the window
-has room, a column must keep its whole measure. One window with room is too
-narrow for the text, so the text scrolls there.
+has room, a column must keep its whole measure. One window with room, 900x1600,
+is too narrow for the text, so the text scrolls there and a scroll bar may
+stand under it. It guards the measure against the bar: the bar comes out of the
+gap under the text, where Firefox's once took a character off every column
+(#185). Shown red in Firefox with the stylesheet from before that rule.
 
 A scroll bar that takes room stands between the text and the strip, and its
 height is added to CLEARANCE. Chrome runs without one (`--hide-scrollbars`),
@@ -83,12 +86,7 @@ PAGES = {
 }
 OPENED = {"page": "page.html", "book": "_book/chapter.html"}
 
-SCROLL_BAR = ("a scroll bar that takes room costs the theme's column a character (#TBD)",
-              r": a column is 594px long, not its whole measure of 612px$")
-KNOWN_RED = {
-    ("firefox", "page at 900x1600"): _kr.Known(*SCROLL_BAR, 1),
-    ("firefox", "book at 900x1600"): _kr.Known(*SCROLL_BAR, 1),
-}
+KNOWN_RED = {}
 
 MEASURE = """<script>
 window.addEventListener('load', () => document.fonts.ready.then(() => setTimeout(() => {
