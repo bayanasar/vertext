@@ -207,7 +207,8 @@ def browser_command(kind, browser, profile, window, url):
 def measure(browser, work, name, window=WINDOW, kind="chrome"):
     """Open `name`, a page in `work` with any query it takes, in headless
     `browser`, of the kind `browser_command` knows it by, and return what the
-    page POSTs, or None if nothing arrives in time."""
+    page POSTs, or None if nothing arrives in time or the browser does not
+    start: the caller fails that page and goes on with the other browsers."""
     reports = queue.Queue()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -230,6 +231,9 @@ def measure(browser, work, name, window=WINDOW, kind="chrome"):
         with browser_process.opened(command):
             return reports.get(timeout=120)
     except queue.Empty:
+        return None
+    except OSError as error:
+        print(f"{browser} did not start: {error}", file=sys.stderr)
         return None
     finally:
         server.shutdown()

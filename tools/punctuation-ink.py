@@ -282,24 +282,24 @@ def shots(kind, browser, fonts, work, tag, marks, styles, extra_css, stylesheet)
 
 
 def pages(css):
-    """The three pages, by case: marks, styles, stylesheet and what judges
-    them. The quotes are set as shipped and as a browser on Unicode 15 would."""
+    """The three pages, by case: marks, styles, stylesheet, the extra CSS and
+    what judges them. The quotes are set as shipped and as a browser on Unicode 15 would."""
     shipped = STYLESHEET.read_text(encoding="utf-8")
     return {
-        "marks": (MARKS, STYLES, shipped, judge),
-        "quotes shipped": (QUOTES, QUOTE_STYLES, shipped, judge_quote),
-        "quotes as Unicode 15": (QUOTES, QUOTE_STYLES, as_unicode_15(shipped + css),
-                                 judge_quote),
+        "marks": (MARKS, STYLES, shipped, css, judge),
+        "quotes shipped": (QUOTES, QUOTE_STYLES, shipped, css, judge_quote),
+        "quotes as Unicode 15": (QUOTES, QUOTE_STYLES, as_unicode_15(shipped),
+                                 as_unicode_15(css), judge_quote),
     }
 
 
 def problems(kind, browser, fonts, work, css, case, report):
     """Everything wrong with one page in one browser."""
-    marks, styles, stylesheet, judged = pages(css)[case]
+    marks, styles, stylesheet, extra_css, judged = pages(css)[case]
     said = f"{_ps.NAMES[kind]}: {case}"
     try:
         cells, ((_, _, rows, channels), (_, _, blank, _)) = shots(
-            kind, browser, fonts, work, case, marks, styles, css, stylesheet)
+            kind, browser, fonts, work, case, marks, styles, extra_css, stylesheet)
     except _bg.NoShot as problem:
         return [f"{said}: {problem}"]
     fails, moved = [], []
