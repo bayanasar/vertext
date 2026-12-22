@@ -7,8 +7,9 @@ module renders it vertically, a click on a glyph moves the textarea caret to
 that character, and moving the textarea caret outlines the slot. Its
 `?selftest` mode clicks every grapheme of every slot through the browser's own
 hit test (`caretRangeFromPoint`) and moves the caret onto every slot, then
-POSTs a report; this script serves the page, runs it headless, waits for that
-report and fails on any finding.
+POSTs a report; this script serves the page, runs it headless in each browser
+it is given, waits for that report and fails on any finding, or when the
+Mongolian face the stylesheet names did not load.
 
 It waits in real time rather than dumping the DOM after a virtual-time budget:
 virtual time does not wait for the font or the wasm compile, and the dump came
@@ -28,20 +29,18 @@ of the run. Shown red by fixing the grapheme index at 0.
 Usage
 -----
     cargo build --release -p vertext-wasm --target wasm32-unknown-unknown
-    python3 tools/wasm-caret.py [--chrome PATH]
+    python3 tools/wasm-caret.py [--chrome PATH] [--firefox PATH] [--webkit PATH]
+
+--webkit is Playwright's WebKit for Linux, its `pw_run.sh`: WebKit's layout
+engine, not Safari.
 """
 
 import argparse
-import functools
-import http.server
 import importlib.util
-import json
 import pathlib
-import queue
 import shutil
 import sys
 import tempfile
-import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WASM = ROOT / "target" / "wasm32-unknown-unknown" / "release" / "vertext_wasm.wasm"
@@ -50,33 +49,31 @@ FONT = ROOT / "goldens" / "fonts" / "NotoSansMongolian-Regular.ttf"
 # The version declarations (tools/versions.py), and the release archive's
 # builder for the module's name.
 sys.path.insert(0, str(ROOT / "tools"))
-import browser_process  # noqa: E402
 import versions  # noqa: E402
 _spec = importlib.util.spec_from_file_location("wasm_archive", ROOT / "tools" / "wasm-archive.py")
 archive = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(archive)
 MODULE = archive.MODULE_NAME
+# How every browser gate opens a page.
+_spec = importlib.util.spec_from_file_location(
+    "progression_scroll", ROOT / "tools" / "progression-scroll.py")
+_ps = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_ps)
 
-
-def find_chrome(given):
-    if given:
-        return pathlib.Path(given)
-    found = sorted((pathlib.Path.home() / ".cache" / "puppeteer")
-                   .glob("chrome*/*/chrome*-linux64/chrome*"))
-    found = [f for f in found if f.is_file() and f.name in ("chrome", "chrome-headless-shell")]
-    if not found:
-        sys.exit("no chrome found -- pass --chrome")
-    return found[-1]
+WINDOW = (1280, 900)
+# The face the run is set in, by the family the shipped stylesheet gives it.
+FACE = "Vertext Noto Sans Mongolian"
+SELFTEST = _ps.address("caret.html", [FACE]) + "&selftest"
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--chrome")
+    _ps.add_browsers(ap)
     args = ap.parse_args()
     if not WASM.exists():
         sys.exit(f"no wasm at {WASM} -- cargo build --release -p vertext-wasm "
                  f"--target wasm32-unknown-unknown")
-    chrome = find_chrome(args.chrome)
+    browsers = _ps.browsers(args)
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-caret-"))
     for source in (ROOT / "examples" / "wasm" / "caret.html",
@@ -93,25 +90,34 @@ def main():
         "</head>", f'<style>@font-face {{ font-family: "Noto Sans Mongolian"; '
                    f'src: url("{FONT.name}"); }}</style>\n</head>', 1), encoding="utf-8")
 
-    result = run_page(chrome, work, "?selftest")
-    if result is None:
-        sys.exit("the page reported nothing within 120s")
-    if result["failed"] or not result["clicks"] or not result["follows"]:
-        print(f"FAIL: {result['failed']} finding(s) over {result['clicks']} clicks "
-              f"and {result['follows']} caret moves")
-        for line in result["fails"]:
-            print("  " + line)
-        return 1
-
-    fails = refusals(chrome, work)
+    fails, lines = [], []
+    for kind, browser in browsers:
+        name = _ps.NAMES[kind]
+        result = _ps.measure(browser, work, SELFTEST, WINDOW, kind)
+        if result is None:
+            fails.append(f"{name}: the page reported nothing within 120s")
+        elif "refused" in result:
+            fails.append(f"{name}: the page refused its own module: {result['refused']}")
+        elif missing := _ps.not_loaded([FACE], result["fonts"]):
+            fails.append(f"{name}: {missing}")
+        elif result["failed"] or not result["clicks"] or not result["follows"]:
+            fails.append("\n  ".join([
+                f"{name}: {result['failed']} finding(s) over {result['clicks']} clicks "
+                f"and {result['follows']} caret moves", *result["fails"]]))
+        else:
+            lines.append(f"{name}: {result['clicks']} clicks, {result['follows']} caret moves")
+            fails += [f"{name}: {line}" for line in refusals(kind, browser, work)]
+    shutil.rmtree(work, ignore_errors=True)
     for line in fails:
         print("FAIL: " + line)
     if fails:
         return 1
-    print(f"PASS: {result['clicks']} clicks on graphemes land the textarea caret on "
-          f"that character, and {result['follows']} caret moves outline their slot")
+    print(f"PASS in {_ps.named(browsers)}: every click on a grapheme lands the textarea "
+          f"caret on that character, and every caret move outlines its slot")
     print("      and the page refuses, naming both sides, when the glue or the "
           "module is from another release or the module predates the handshake")
+    for line in lines:
+        print("      " + line)
     return 0
 
 
@@ -120,7 +126,7 @@ def other(version):
     return ("9" if version[0] != "9" else "8") + version[1:]
 
 
-def refusals(chrome, work):
+def refusals(kind, browser, work):
     """Load the page against a mismatched pair three ways; each must refuse."""
     glue = (work / "vertext.mjs").read_text(encoding="utf-8")
     # The same reader the release archives use, so the two cannot disagree
@@ -146,7 +152,8 @@ def refusals(chrome, work):
         case = pathlib.Path(tempfile.mkdtemp(prefix="vertext-caret-refuse-"))
         shutil.copytree(work, case, dirs_exist_ok=True)
         (case / file).write_bytes(content)
-        result = run_page(chrome, case, "?selftest")
+        result = _ps.measure(browser, case, SELFTEST, WINDOW, kind)
+        shutil.rmtree(case, ignore_errors=True)
         if result is None or "refused" not in result:
             fails.append(f"{name}: the page did not refuse: {result}")
             continue
@@ -154,38 +161,6 @@ def refusals(chrome, work):
         if missing:
             fails.append(f"{name}: the refusal does not say {missing}: {result['refused']!r}")
     return fails
-
-
-def run_page(chrome, work, query):
-    """Serve `work`, open caret.html with `query` headless, and return the JSON
-    the page POSTs to `selftest`, or None if nothing arrives in time."""
-    reports = queue.Queue()
-
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_POST(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            self.send_response(204)
-            self.end_headers()
-            reports.put(json.loads(body))
-
-    handler = functools.partial(Handler, directory=str(work))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/caret.html{query}"
-    profile = tempfile.mkdtemp(prefix="vertext-caret-profile-")
-    command = [str(chrome), "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
-               "--window-size=1280,900", f"--user-data-dir={profile}", url]
-    try:
-        with browser_process.opened(command):
-            return reports.get(timeout=120)
-    except queue.Empty:
-        return None
-    finally:
-        server.shutdown()
-        shutil.rmtree(profile, ignore_errors=True)
 
 
 if __name__ == "__main__":

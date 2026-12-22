@@ -9,39 +9,43 @@ so a taller window opened a gap between the two: at 1600x2200 the text ended
 at 638px and the strip began at 1921px. The region now runs no deeper than
 the text needs, and the strip is pinned under the region.
 
-Two pages through Quarto, the theme and the binary, each at three window
-sizes: a page with no section sidebar, and a book's chapter under its chapter
-strip. At each size the strip must begin under the text's last column, no
-further than CLEARANCE below it, and end inside the window; where the window
-has room, a column must keep its whole measure.
+Two pages through Quarto, the theme and the binary, each at four window sizes
+in each browser: a page with no section sidebar, and a book's chapter under its
+chapter strip. At each size the strip must begin under the text's last column,
+no further than CLEARANCE below it, and end inside the window; where the window
+has room, a column must keep its whole measure. One window with room is too
+narrow for the text, so the text scrolls there.
+
+A scroll bar that takes room stands between the text and the strip, and its
+height is added to CLEARANCE. Chrome runs without one (`--hide-scrollbars`),
+WebKit's floats over the text, and Firefox's is 12px. A case a browser is known
+to fail is listed in KNOWN_RED with its issue (tools/known-red.py).
+
+No face is asked for: every length here is the stylesheet's, a cell of 18px
+whatever the character in it looks like.
 
 CI runs it with the Quarto it pins, after `examples/test-extension.sh`.
 
 Usage
 -----
     cargo build --release -p vertext-cli
-    python3 tools/theme-geometry.py --quarto PATH [--chrome PATH] [--stylesheet SCSS]
+    python3 tools/theme-geometry.py --quarto PATH [--chrome PATH] [--firefox PATH]
+                                    [--webkit PATH] [--stylesheet SCSS]
+
+--webkit is Playwright's WebKit for Linux, its `pw_run.sh`: WebKit's layout
+engine, not Safari.
 """
 
 import argparse
-import functools
-import http.server
 import importlib.util
-import json
 import os
 import pathlib
-import queue
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-
-sys.path.insert(0, str(ROOT / "tools"))
-import browser_process  # noqa: E402
-
 BINARY = ROOT / "target" / "release" / "vertext"
 
 
@@ -53,13 +57,15 @@ def _load(name, file):
 
 
 _bg = _load("browser_golden", "browser-golden.py")
+_ps = _load("progression_scroll", "progression-scroll.py")
+_kr = _load("known_red", "known-red.py")
 
 CELL = 18
 CHARS = 34
 # The gap the theme keeps between a column's end and the region's (2rem), the
 # wrapper's border and padding, and the rounding of a line to the cell.
 CLEARANCE = 64
-SIZES = [(1280, 700), (1600, 1600), (1600, 2200)]
+SIZES = [(1280, 700), (900, 1600), (1600, 1600), (1600, 2200)]
 PARA = "鬱鬱澗底松，離離山上苗。以彼徑寸莖，蔭此百尺條。世冑躡高位，英俊沉下僚。地勢使之然，由來非一朝。" * 2
 SECTIONS = "".join(f"## {h}\n\n{PARA}\n\n{PARA}\n\n" for h in ["第一節", "第二節", "第三節"])
 FORMAT = "format:\n  vertext-theme-html:\n    theme: [cosmo, vertext-theme.scss]\n"
@@ -77,14 +83,24 @@ PAGES = {
 }
 OPENED = {"page": "page.html", "book": "_book/chapter.html"}
 
+SCROLL_BAR = ("a scroll bar that takes room costs the theme's column a character (#TBD)",
+              r": a column is 594px long, not its whole measure of 612px$")
+KNOWN_RED = {
+    ("firefox", "page at 900x1600"): _kr.Known(*SCROLL_BAR, 1),
+    ("firefox", "book at 900x1600"): _kr.Known(*SCROLL_BAR, 1),
+}
+
 MEASURE = """<script>
 window.addEventListener('load', () => document.fonts.ready.then(() => setTimeout(() => {
   const columns = [...document.querySelectorAll('main .vertext-column')]
     .filter(c => c.textContent.trim());
   const strip = document.querySelector('#quarto-margin-sidebar');
   const s = strip && strip.getBoundingClientRect();
+  const region = document.querySelector('main');
   fetch('/result', { method: 'POST', body: JSON.stringify({
     window: innerHeight,
+    columns: columns.length,
+    bar: region.offsetHeight - region.clientHeight,
     textEnd: Math.max(...columns.map(c => c.getBoundingClientRect().bottom)),
     measure: Math.max(...columns.map(c => parseFloat(getComputedStyle(c).height))),
     strip: s && s.height ? [s.top, s.bottom] : null,
@@ -112,49 +128,20 @@ def render(quarto, work, name, stylesheet):
     return site
 
 
-def measure(chrome, site, page, size):
-    reports = queue.Queue()
-
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-        def do_POST(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            self.send_response(204)
-            self.end_headers()
-            reports.put(json.loads(body))
-
-    server = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", 0), functools.partial(Handler, directory=str(site)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    profile = tempfile.mkdtemp(prefix="vertext-theme-geometry-")
-    command = [
-        str(chrome), "--headless", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
-        "--hide-scrollbars", f"--window-size={size[0]},{size[1]}", f"--user-data-dir={profile}",
-        f"http://127.0.0.1:{server.server_address[1]}/{page}"]
-    try:
-        with browser_process.opened(command):
-            return reports.get(timeout=120)
-    except queue.Empty:
-        return None
-    finally:
-        server.shutdown()
-        shutil.rmtree(profile, ignore_errors=True)
-
-
-def problems(name, size, m):
-    where = f"{name} at {size[0]}x{size[1]}"
+def problems(where, size, m):
     if m is None:
-        return [f"{where}: the page never reported"]
+        return [f"{where}: the page reported nothing within 120s"]
+    if not m["columns"]:
+        return [f"{where}: no column on the page, so this measured nothing"]
     if not m["strip"]:
         return [f"{where}: no TOC strip on the page"]
     fails = []
     top, bottom = m["strip"]
     gap = top - m["textEnd"]
-    if not 0 <= gap <= CLEARANCE:
+    room = CLEARANCE + m["bar"]
+    if not 0 <= gap <= room:
         fails.append(f"{where}: the TOC strip begins {gap:.0f}px under the text's end, "
-                     f"want 0 to {CLEARANCE}px (text ends at {m['textEnd']:.0f}px, "
+                     f"want 0 to {room}px (text ends at {m['textEnd']:.0f}px, "
                      f"the window at {m['window']}px)")
     if bottom > m["window"] + 0.5:
         fails.append(f"{where}: the TOC strip ends at {bottom:.0f}px, past the window's "
@@ -168,41 +155,49 @@ def problems(name, size, m):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quarto", required=True)
-    ap.add_argument("--chrome")
+    _ps.add_browsers(ap)
     ap.add_argument("--stylesheet", default=str(ROOT / "extensions" / "vertext-theme" /
                                                 "vertext-theme.scss"),
                     help="the theme's scss to render with (to prove the gate on another)")
     args = ap.parse_args()
     if not BINARY.exists():
         sys.exit(f"no binary at {BINARY} -- cargo build --release -p vertext-cli")
-    chrome = _bg.find_chrome(args.chrome)
+    browsers = _ps.browsers(args, _bg.find_chrome)
     quarto = shutil.which(args.quarto)
     if not quarto:
         sys.exit(f"no quarto at {args.quarto}")
     args.quarto = pathlib.Path(quarto).resolve()
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-theme-geometry-"))
-    fails, seen = [], []
+    results, seen = {}, []
     try:
         for name in PAGES:
             site = render(args.quarto, work, name, args.stylesheet)
-            for size in SIZES:
-                m = measure(chrome, site, OPENED[name], size)
-                fails += problems(name, size, m)
-                if m and m["strip"]:
-                    seen.append(f"{name} {size[0]}x{size[1]}: text ends {m['textEnd']:.0f}, "
+            for (kind, browser), size in ((b, s) for b in browsers for s in SIZES):
+                case = f"{name} at {size[0]}x{size[1]}"
+                m = _ps.measure(browser, site, OPENED[name], size, kind)
+                results[(kind, case)] = problems(f"{_ps.NAMES[kind]}: {case}", size, m)
+                if m and m["columns"] and m["strip"]:
+                    seen.append(f"{_ps.NAMES[kind]}: {case}: text ends {m['textEnd']:.0f}, "
                                 f"strip {m['strip'][0]:.0f}-{m['strip'][1]:.0f}, "
-                                f"window {m['window']}")
+                                f"window {m['window']}, column {m['measure']:.0f}, "
+                                f"scroll bar {m['bar']}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
+    cases = {f"{name} at {w}x{h}" for name in PAGES for w, h in SIZES}
+    fails, reds = _kr.settle(results, KNOWN_RED, cases, {kind for kind, _ in browsers})
+    _kr.report(reds)
     if fails:
         print(f"FAIL: {len(fails)} problem(s)")
         for f in fails:
             print(f"  {f}")
         sys.exit(1)
-    print(f"PASS: on a page and on a book's chapter in vertext-theme, at {len(SIZES)} window "
-          f"heights, the TOC strip begins within {CLEARANCE}px under the text and ends inside "
-          f"the window, and a window with room keeps the whole measure")
-    for line in seen:
+    print(f"PASS in {_ps.named(browsers)}"
+          + (f", but for the {len(reds)} known red case(s) above" if reds else "") + ": "
+          f"on a page and on a book's chapter in vertext-theme, at {len(SIZES)} window "
+          f"sizes, the TOC strip begins within {CLEARANCE}px under the text, and a scroll "
+          f"bar that takes room, and ends inside the window, and a window with room keeps "
+          f"the whole measure")
+    for line in sorted(seen, key=lambda s: s.split(":")[0]):
         print(f"      {line}")
 
 

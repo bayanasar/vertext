@@ -363,30 +363,6 @@ jobs:
         run: |
           python3 tools/browser-golden.py --chrome /opt/chrome/chrome-linux64/chrome
 
-      # Progression decides where a document mode page starts scrolling: the
-      # right edge under vertical-rl, the left under vertical-lr. A region that
-      # ignores it renders every column in order and opens at the END of a
-      # Mongolian text, which no markup check can see. This opens one document
-      # per progression in the browser and requires the first column in view.
-      - name: A document opens at its first column in either progression
-        if: ${{ !cancelled() }}
-        id: progression-scroll
-        run: |
-          cargo build --release -p vertext-cli
-          python3 tools/progression-scroll.py --chrome /opt/chrome/chrome-linux64/chrome
-
-      # A page and a book's chapter through Quarto and vertext-theme, at three
-      # window heights: the TOC strip stands under the text, not at the
-      # window's bottom. It ran only where Quarto was installed by hand, as
-      # test-extension.sh did; it uses the Quarto unpacked above.
-      - name: The theme's TOC stands under the text at any window height
-        if: ${{ !cancelled() }}
-        id: theme-geometry
-        run: |
-          cargo build --release -p vertext-cli
-          python3 tools/theme-geometry.py --chrome /opt/chrome/chrome-linux64/chrome \
-            --quarto "/opt/quarto/quarto-$QUARTO_VERSION/bin/quarto"
-
       # What CLReq asks of a page that only a browser with a real CJK face can
       # answer: whether a column is a whole number of characters long, and
       # (as later checks join it) how the lines and marks sit. The faces are
@@ -399,8 +375,8 @@ jobs:
           path: /opt/vertext-fonts
           key: noto-cjk-Sans2.004-sc-tc-cjksc-noto-sans-2026.10.01
 
-      # Firefox, for the page's geometry and for a mark's cell, which Chrome
-      # cannot fail. Debian's ESR from the image's own archive, so apt brings
+      # Firefox, for the gates below that take `--firefox`: it fails cases that
+      # Chrome cannot. Debian's ESR from the image's own archive, so apt brings
       # its libraries. It is not pinned: an ESR keeps its layout within a
       # major version, and the log names the version that ran.
       - name: Firefox
@@ -413,8 +389,8 @@ jobs:
           apt-get install -y -qq firefox-esr
           firefox-esr --version
 
-      # WebKit, for the same two gates: the engine Safari is built on, which no
-      # gate here had ever run. This is Playwright's Linux build, not Safari:
+      # WebKit, for the gates below that take `--webkit`: the engine Safari is
+      # built on. This is Playwright's Linux build, not Safari:
       # its font back end, shaping and system faces are not macOS's or iOS's,
       # so it answers how WebKit lays the boxes out, not how a glyph looks on
       # an iPhone. The cache key carries the checksum, so a changed pin never
@@ -463,6 +439,32 @@ jobs:
         if: ${{ !cancelled() }}
         id: known-red
         run: python3 tools/known-red.py --self-test
+
+      # Progression decides where a document mode page starts scrolling: the
+      # right edge under vertical-rl, the left under vertical-lr. A region that
+      # ignores it renders every column in order and opens at the END of a
+      # Mongolian text, which no markup check can see. This opens one document
+      # per progression in each browser and requires the first column in view.
+      - name: A document opens at its first column in either progression
+        if: ${{ !cancelled() }}
+        id: progression-scroll
+        run: |
+          cargo build --release -p vertext-cli
+          python3 tools/progression-scroll.py --chrome /opt/chrome/chrome-linux64/chrome \
+            --firefox /usr/bin/firefox-esr --webkit /opt/webkit/pw_run.sh
+
+      # A page and a book's chapter through Quarto and vertext-theme, at four
+      # window sizes: the TOC strip stands under the text, not at the
+      # window's bottom. It ran only where Quarto was installed by hand, as
+      # test-extension.sh did; it uses the Quarto unpacked above.
+      - name: The theme's TOC stands under the text at any window height
+        if: ${{ !cancelled() }}
+        id: theme-geometry
+        run: |
+          cargo build --release -p vertext-cli
+          python3 tools/theme-geometry.py --chrome /opt/chrome/chrome-linux64/chrome \
+            --firefox /usr/bin/firefox-esr --webkit /opt/webkit/pw_run.sh \
+            --quarto "/opt/quarto/quarto-$QUARTO_VERSION/bin/quarto"
 
       # Every case in Chrome, in Firefox and in WebKit: a space was 22.5px in
       # Firefox, half a cell in Chrome, while this ran in Chrome alone. A
@@ -541,11 +543,13 @@ jobs:
 
       # The source map is only worth its API if a caret uses it. The caret page
       # clicks every grapheme through the browser's own hit test and moves the
-      # textarea caret onto every slot.
+      # textarea caret onto every slot, in Chrome, Firefox and WebKit.
       - name: A caret moves between the source and the vertical strip
         if: ${{ !cancelled() }}
         id: wasm-caret
-        run: python3 tools/wasm-caret.py --chrome /opt/chrome/chrome-linux64/chrome
+        run: |
+          python3 tools/wasm-caret.py --chrome /opt/chrome/chrome-linux64/chrome \
+            --firefox /usr/bin/firefox-esr --webkit /opt/webkit/pw_run.sh
 
       # The Dart binding is the core's third host, for a Flutter layout theme
       # that draws slots itself. Its claim is the page's slots: the same text

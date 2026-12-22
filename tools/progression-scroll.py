@@ -13,8 +13,11 @@ start reading.
 For each progression this renders a document long enough to overflow through
 pandoc, the real filter and the binary, sets it in the structure Quarto gives
 a page (`main.content`) with the filter's own document-mode style and the
-shipped stylesheet, opens it in headless Chrome, and requires that the first
-column is inside the viewport on load while the text as a whole overflows it.
+shipped stylesheet, opens it in each browser it is given, and requires that
+the first column is inside the viewport on load while the text as a whole
+overflows it. The Mongolian page must have loaded the face the stylesheet
+names; the Han page asks for none, as where a scroller starts does not depend
+on how its characters are drawn.
 Shown red by writing `vertical-rl` back into the document-mode region: the
 `lr` document then opens with its first column off the left edge.
 
@@ -25,6 +28,14 @@ Usage
 -----
     cargo build --release -p vertext-cli
     python3 tools/progression-scroll.py [--pandoc PATH] [--chrome PATH]
+                                        [--firefox PATH] [--webkit PATH]
+
+--webkit is Playwright's WebKit for Linux, its `pw_run.sh`: WebKit's layout
+engine, not Safari.
+
+Other browser gates open their pages through this file: `browsers` for the
+browsers they are given, `measure` for a page, `address` and `FACES_SETTLED`
+for the faces it needs.
 """
 
 import argparse
@@ -39,6 +50,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -50,15 +62,39 @@ SHIM = ROOT / "tools" / "quarto-shim.lua"
 STYLESHEET = ROOT / "extensions" / "vertext" / "vertext.css"
 FONT = ROOT / "goldens" / "fonts" / "NotoSansMongolian-Regular.ttf"
 WINDOW = (900, 700)
+# The faces each page is set in, which must have loaded.
+FACES = {"rl": [], "lr": ["Vertext Noto Sans Mongolian"]}
+# What a gate's output calls each kind of browser.
+NAMES = {"chrome": "Chrome", "firefox": "Firefox", "webkit": "Playwright WebKit on Linux"}
 
 TEXT = {
     "rl": "山川异域，风月同天。寄诸佛子，共结来缘。",
     "lr": "ᠮᠣᠩᠭᠣᠯ\u202fᠤᠨ ᠪᠢᠴᠢᠭ ᠪᠣᠯ ᠡᠷᠲᠡ ᠦᠶ\u180eᠡ\u202fᠡᠴᠡ ᠤᠯᠠᠮᠵᠢᠯᠠᠭᠰᠠᠨ ᠪᠢᠴᠢᠭ ᠮᠥᠨ᠃",
 }
 
-MEASURE = """
-<script>
-document.fonts.ready.then(() => {
+# `facesSettled` waits until every face the address names has loaded, and
+# `facesLoaded` lists those that have. By name, because WebKit asks for a face
+# only once layout has found a character that needs it, so `document.fonts.ready`
+# can settle before the face has begun to load. A face that has not come in 20s
+# is left out of the list, and the gate fails on it.
+FACES_SETTLED = """
+const facesLoaded = () => [...document.fonts].filter(f => f.status === 'loaded')
+  .map(f => f.family.replace(/["']/g, ''));
+const facesSettled = async () => {
+  const wanted = new URLSearchParams(location.search).getAll('face');
+  const deadline = performance.now() + 20000;
+  while (performance.now() < deadline && !wanted.every(f => facesLoaded().includes(f))) {
+    document.body.getBoundingClientRect();
+    await new Promise(r => setTimeout(r, 20));
+  }
+  await document.fonts.ready;
+  document.body.getBoundingClientRect();
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+};
+"""
+
+MEASURE = "<script>" + FACES_SETTLED + """
+facesSettled().then(() => {
   const region = document.querySelector('main.content');
   const columns = [...document.querySelectorAll('.vertext-column')]
     .filter(c => c.textContent.trim());
@@ -71,6 +107,7 @@ document.fonts.ready.then(() => {
     first: box(columns[0]),
     last: box(columns[columns.length - 1]),
     columns: columns.length,
+    fonts: facesLoaded(),
   };
   fetch('result', { method: 'POST', body: JSON.stringify(result) });
 });
@@ -87,6 +124,40 @@ def find_chrome(given):
     if not found:
         sys.exit("no chrome found -- pass --chrome")
     return found[-1]
+
+
+def add_browsers(ap):
+    """Give a gate the flags that name its browsers."""
+    ap.add_argument("--chrome")
+    ap.add_argument("--firefox", help="also run in this Firefox")
+    ap.add_argument("--webkit", help="also run in this WebKit, Playwright's pw_run.sh")
+
+
+def browsers(args, find=find_chrome):
+    """The browsers `add_browsers` was given, as (kind, path): Chrome always,
+    looked for by `find` when no path names it."""
+    return [("chrome", find(args.chrome))] + [
+        (kind, pathlib.Path(path)) for kind, path in (("firefox", args.firefox),
+                                                      ("webkit", args.webkit)) if path]
+
+
+def named(browsers):
+    """The names of `browsers` for a gate's PASS line."""
+    names = [NAMES[kind] for kind, _ in browsers]
+    return ", ".join(names[:-2] + [" and ".join(names[-2:])])
+
+
+def address(name, faces):
+    """The address of page `name`, asking it to wait for `faces`."""
+    query = urllib.parse.urlencode({"face": faces}, doseq=True)
+    return f"{name}?{query}" if query else name
+
+
+def not_loaded(faces, loaded):
+    """What to say when a page measured without a face it needs, else nothing."""
+    missing = [f for f in faces if f not in loaded]
+    return missing and (f"{', '.join(missing)} did not load ({loaded}), so nothing here "
+                        f"measured a real glyph")
 
 
 def page(pandoc, progression, work):
@@ -120,20 +191,23 @@ def browser_command(kind, browser, profile, window, url):
     given the width and height as two flags of its own. WebKit is Playwright's
     Linux build, run through its own `pw_run.sh`, which under `--headless`
     starts the WPE MiniBrowser with complex text forced on, as Playwright
-    does."""
+    does. Chrome is kept out of /dev/shm: with the 64 MB a container gives it,
+    a tall window or a few browsers at once fill it and Chrome hangs."""
     if kind == "webkit":
         return [str(browser), "--headless", f"--size={window[0]}x{window[1]}",
                 f"--user-data-dir={profile}", url]
     if kind == "firefox":
         return [str(browser), "--headless", "--no-remote", "--profile", profile,
                 "-width", str(window[0]), "-height", str(window[1]), url]
-    return [str(browser), "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+    return [str(browser), "--headless", "--no-sandbox", "--disable-gpu",
+            "--disable-dev-shm-usage", "--hide-scrollbars",
             f"--window-size={window[0]},{window[1]}", f"--user-data-dir={profile}", url]
 
 
 def measure(browser, work, name, window=WINDOW, kind="chrome"):
-    """Open `name` from `work` in headless `browser`, a Chrome or a Firefox
-    as `kind` says, and wait for its POST."""
+    """Open `name`, a page in `work` with any query it takes, in headless
+    `browser`, of the kind `browser_command` knows it by, and return what the
+    page POSTs, or None if nothing arrives in time."""
     reports = queue.Queue()
 
     class Handler(http.server.SimpleHTTPRequestHandler):
@@ -165,41 +239,49 @@ def measure(browser, work, name, window=WINDOW, kind="chrome"):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pandoc", default="pandoc")
-    ap.add_argument("--chrome")
+    add_browsers(ap)
     args = ap.parse_args()
     if not BINARY.exists():
         sys.exit(f"no binary at {BINARY} -- cargo build --release -p vertext-cli")
-    chrome = find_chrome(args.chrome)
+    opened = browsers(args)
 
     work = pathlib.Path(tempfile.mkdtemp(prefix="vertext-progression-"))
     shutil.copy(STYLESHEET, work / STYLESHEET.name)
     shutil.copy(FONT, work / FONT.name)
     fails, lines = [], []
-    for progression, mode in (("rl", "vertical-rl"), ("lr", "vertical-lr")):
-        name = f"page-{progression}.html"
-        (work / name).write_text(page(args.pandoc, progression, work), encoding="utf-8")
-        m = measure(chrome, work, name)
-        if m is None:
-            fails.append(f"{progression}: the page reported nothing within 120s")
-            continue
-        left, right = m["first"]
-        if m["scrollWidth"] <= m["clientWidth"]:
-            fails.append(f"{progression}: the text does not overflow the region "
-                         f"({m['scrollWidth']} <= {m['clientWidth']}), so this proves nothing")
-        if m["writingMode"] != mode:
-            fails.append(f"{progression}: the region is {m['writingMode']}, not {mode}")
-        if right <= 0 or left >= m["viewport"]:
-            fails.append(f"{progression}: the first column opens at x={left:.0f}..{right:.0f}, "
-                         f"outside the {m['viewport']}px viewport; the last is at "
-                         f"x={m['last'][0]:.0f}")
-        lines.append(f"{progression}: {m['columns']} columns in a {m['clientWidth']}px region "
-                     f"scrolling {m['scrollWidth']}px; the first opens at x={left:.0f}")
+    pages = {p: page(args.pandoc, p, work) for p in TEXT}
+    for progression, html in pages.items():
+        (work / f"page-{progression}.html").write_text(html, encoding="utf-8")
+    for kind, browser in opened:
+        for progression, mode in (("rl", "vertical-rl"), ("lr", "vertical-lr")):
+            where = f"{NAMES[kind]}: {progression}"
+            faces = FACES[progression]
+            m = measure(browser, work, address(f"page-{progression}.html", faces), kind=kind)
+            if m is None:
+                fails.append(f"{where}: the page reported nothing within 120s")
+                continue
+            if missing := not_loaded(faces, m["fonts"]):
+                fails.append(f"{where}: {missing}")
+                continue
+            left, right = m["first"]
+            if m["scrollWidth"] <= m["clientWidth"]:
+                fails.append(f"{where}: the text does not overflow the region "
+                             f"({m['scrollWidth']} <= {m['clientWidth']}), so this proves nothing")
+            if m["writingMode"] != mode:
+                fails.append(f"{where}: the region is {m['writingMode']}, not {mode}")
+            if right <= 0 or left >= m["viewport"]:
+                fails.append(f"{where}: the first column opens at x={left:.0f}..{right:.0f}, "
+                             f"outside the {m['viewport']}px viewport; the last is at "
+                             f"x={m['last'][0]:.0f}")
+            lines.append(f"{where}: {m['columns']} columns in a {m['clientWidth']}px region "
+                         f"scrolling {m['scrollWidth']}px; the first opens at x={left:.0f}")
     shutil.rmtree(work, ignore_errors=True)
     for line in fails:
         print("FAIL: " + line)
     if fails:
         return 1
-    print("PASS: in both progressions a document that overflows opens at its first column")
+    print(f"PASS in {named(opened)}: in both progressions a document that overflows "
+          f"opens at its first column")
     for line in lines:
         print("      " + line)
     return 0
